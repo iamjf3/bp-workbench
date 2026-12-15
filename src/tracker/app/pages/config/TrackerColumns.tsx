@@ -24,9 +24,9 @@ export function TrackerColumnsSection() {
   const others = L.activeCategories.filter((c) => c.id !== tracker.id);
 
   const copyToOthers = () => {
-    const before = others.map((c) => ({ id: c.id, columns: c.columns }));
-    others.forEach((c) => store.updateCategory(c.id, { columns: structuredClone(layout) }));
-    toast(`All proposal trackers now match ${tracker.name}`, { tone: 'success', action: { label: 'Undo', run: () => before.forEach((b) => store.updateCategory(b.id, { columns: b.columns })) } });
+    const before = others.map((c) => ({ id: c.id, layout: store.columnLayout(c.id) }));
+    others.forEach((c) => store.setColumnLayout(c.id, structuredClone(layout)));
+    toast(`All proposal trackers now match ${tracker.name}`, { tone: 'success', action: { label: 'Undo', run: () => before.forEach((b) => store.revertColumnLayout(b.id, b.layout, layout)) } });
   };
 
   return (

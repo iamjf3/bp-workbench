@@ -1,3 +1,4 @@
+import { mergeRecord, same } from './merge';
 import type {
   Category,
   ComplexityConfig,
@@ -45,6 +46,12 @@ export function effectiveScore(criterion: Criterion, inputs: ComplexityInputs): 
     return scoreFromCount(criterion, inputs.commodityGroupCount);
   }
   return inputs.scores[criterion.id] ?? null;
+}
+
+/** The score to show for a criterion: the one a completed proposal was finalized with, otherwise the current one. */
+export function shownScore(criterion: Criterion, p: Pick<Proposal, 'status' | 'complexity' | 'complexitySnapshot'>): Score | null {
+  if (p.status === 'completed' && p.complexitySnapshot) return p.complexitySnapshot.scores[criterion.id] ?? null;
+  return effectiveScore(criterion, p.complexity);
 }
 
 export function rangeBomAdjustment(config: ComplexityConfig, rangeBoms: number | null | undefined): number {
@@ -173,6 +180,26 @@ export function snapshotResult(s: ComplexitySnapshot, config: ComplexityConfig, 
     tier: config.tiers.find((t) => t.code === s.tier) ?? null,
     configVersion: s.configVersion,
   };
+}
+
+/**
+ * mergeRecord for proposals. A frozen score is calculated from the inputs next to it, so when the
+ * inputs of both sides are combined it is calculated again instead of mixing two results. Pass
+ * `context` for proposals only; it is called when that is needed.
+ */
+export function mergeScored<T>(base: T, ours: T, theirs: T, context: false | (() => { versions: ComplexityConfig[]; categories: Category[] })): T {
+  const merged = mergeRecord(base, ours, theirs) as T;
+  if (!context || merged == null || ours == null || theirs == null || merged === ours || merged === theirs) return merged;
+  const [p, a, b] = [merged, ours, theirs] as unknown as Proposal[];
+  const asOn = (x: Proposal) => same(p.complexity, x.complexity) && same(p.complexitySnapshot, x.complexitySnapshot) && p.status === x.status;
+  if (asOn(a) || asOn(b)) return merged;
+  if (p.status !== 'completed') return p.complexitySnapshot ? ({ ...p, complexitySnapshot: null } as T) : merged;
+  const { versions, categories } = context();
+  const used = Math.max(a.complexitySnapshot?.configVersion ?? 0, b.complexitySnapshot?.configVersion ?? 0);
+  const config = versions.find((v) => v.version === used) ?? versions.reduce<ComplexityConfig | undefined>((x, v) => (!x || v.version > x.version ? v : x), undefined);
+  if (!config) return merged;
+  const at = [a, b].map((x) => x.complexitySnapshot?.capturedAt ?? x.updatedAt).sort()[1];
+  return { ...p, complexitySnapshot: snapshotFrom(computeComplexity(p.complexity, config, categories.find((c) => c.id === p.category)), at) } as T;
 }
 
 export interface ProposalComplexity {

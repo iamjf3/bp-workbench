@@ -293,7 +293,11 @@ export function LtaEditor({ open, agreement, onClose }: { open: boolean; agreeme
   const save = () => {
     setTried(true);
     if (issues.length) return;
-    store.saveAgreement({ id: agreement?.id, supplier, partNumbers: partList, owner: owner[0], collaborators: collabs, signedDate: signed!, countsTowardGoal: inGoal, expiresDate: expires, fileRef, notes, custom }, opened.current);
+    const saved = store.saveAgreement({ id: agreement?.id, supplier, partNumbers: partList, owner: owner[0], collaborators: collabs, signedDate: signed!, countsTowardGoal: inGoal, expiresDate: expires, fileRef, notes, custom }, opened.current);
+    if (!saved) {
+      toast(`The ${agreement!.supplier} LTA was removed by someone else, so it wasn’t saved.`, { tone: 'error' });
+      return;
+    }
     toast(agreement ? 'LTA updated' : `${supplier.trim()} LTA added`, { tone: 'success' });
     onClose();
   };

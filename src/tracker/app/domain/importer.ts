@@ -1,6 +1,7 @@
+import { columnsFor } from './columns';
 import { isValidISO } from './dates';
 import { computeComplexity, emptyComplexity, snapshotFrom } from './scoring';
-import type { Category, CategoryId, ComplexityConfig, CustomColumn, CustomColumnType, CustomValue, Employee, FirstPass, Proposal, Score, Tag, UntrackedField } from './types';
+import type { Category, CategoryId, ComplexityConfig, CustomColumn, CustomColumnType, CustomValue, Employee, FirstPass, Proposal, ProposalRound, Score, Tag, UntrackedField } from './types';
 
 /**
  * Spreadsheet import: column mapping, validation, duplicate detection and refresh hints.
@@ -26,6 +27,12 @@ export type ImportField =
   | 'tags'
   | 'refresh'
   | 'firstPass'
+  | 'corrections'
+  | 'correctionReason'
+  | 'exception'
+  | 'completedBy'
+  | 'collaborators'
+  | 'record'
   | 'ignore';
 
 /** What a file column maps to: a standard field, an existing custom column, or a new custom column. */
@@ -51,7 +58,14 @@ export const IMPORT_FIELDS: { key: ImportField; label: string; aliases: string[]
   { key: 'notes', label: 'Notes', aliases: ['notes', 'note', 'comments', 'comment', 'status', 'remarks'] },
   { key: 'tags', label: 'Tags', aliases: ['tags', 'tag', 'labels'] },
   { key: 'refresh', label: 'Refresh', aliases: ['refresh', 'is refresh', 'refresh y n'] },
-  { key: 'firstPass', label: 'First-Pass Accuracy', aliases: ['first pass', 'first pass accuracy', 'first pass accurate', 'fpa', 'accurate', 'accuracy', 'corrections', 'corrections required'] },
+  { key: 'firstPass', label: 'First-Pass Accuracy', aliases: ['first pass', 'first pass accuracy', 'first pass accurate', 'fpa', 'accurate', 'accuracy'] },
+  // The same answer asked the other way around: here Yes means it was not accurate.
+  { key: 'corrections', label: 'Corrections Required', aliases: ['corrections', 'corrections required', 'corrections needed', 'correction required', 'needed corrections', 'required corrections', 'rework', 'rework required'] },
+  { key: 'correctionReason', label: 'Correction Reason', aliases: ['correction reason', 'corrections reason', 'reason for correction', 'reason for corrections'] },
+  { key: 'exception', label: 'Delivery Exception', aliases: ['delivery exception', 'on time exception', 'otd exception'] },
+  { key: 'completedBy', label: 'Completed By', aliases: ['completed by', 'finished by', 'closed by'] },
+  { key: 'collaborators', label: 'Collaborators', aliases: ['collaborators', 'collaborator', 'shared with'] },
+  { key: 'record', label: 'Internal ID', aliases: ['internal id'] },
 ];
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9#]+/g, ' ').trim();
@@ -60,11 +74,12 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9#]+/g, ' ').trim();
 const DERIVED = ['weighted', 'weighted complexity', 'complexity', 'complexity score', 'complexity tier', 'tier', 'total', 'total score', 'lead time', 'on time', 'otd'];
 
 /**
- * Match file headers to fields. Column titles don't have to match exactly: exact aliases win,
- * then a header that contains an alias (longest first), then custom columns by name. `renamed` holds
- * headings changed on the tracker, by column key, so an exported file imports again.
+ * Match file headers to fields. Column titles don't have to match exactly: the tracker's own
+ * headings win, then its custom columns by name, then exact aliases, then a header that contains an
+ * alias (longest first). `renamed` holds headings changed on the tracker, by column key, so an
+ * exported file imports again. With `tracker`, custom columns of other trackers come after aliases.
  */
-export function autoMap(headers: string[], custom: CustomColumn[] = [], renamed: Record<string, string> = {}): MapTarget[] {
+export function autoMap(headers: string[], custom: CustomColumn[] = [], renamed: Record<string, string> = {}, tracker?: CategoryId): MapTarget[] {
   const used = new Set<string>();
   const out: MapTarget[] = headers.map(() => 'ignore');
   const ns = headers.map(norm);
@@ -79,17 +94,21 @@ export function autoMap(headers: string[], custom: CustomColumn[] = [], renamed:
   });
   // A column the team renamed that isn't imported (a calculated one) is left out, whatever its new name looks like.
   const skip = (n: string) => !n || DERIVED.includes(n) || own.has(n);
-  // Pass 1: exact matches.
-  ns.forEach((n, i) => {
-    if (out[i] !== 'ignore' || skip(n)) return;
-    const hit = IMPORT_FIELDS.find((f) => !used.has(f.key) && f.aliases.includes(n));
-    const cc = !hit && custom.find((c) => !used.has(`custom:${c.id}`) && norm(c.name) === n);
-    const t: MapTarget | null = hit ? hit.key : cc ? `custom:${cc.id}` : null;
-    if (t) {
+  // Pass 1: exact matches. A column the team made is meant by its name, even one like "Type".
+  const take = (find: (n: string) => MapTarget | undefined) =>
+    ns.forEach((n, i) => {
+      const t = out[i] === 'ignore' && n ? find(n) : undefined;
+      if (!t) return;
       used.add(t);
       out[i] = t;
-    }
-  });
+    });
+  const customNamed = (cols: CustomColumn[]) => (n: string) => {
+    const c = own.has(n) ? undefined : cols.find((x) => !used.has(`custom:${x.id}`) && norm(x.name) === n);
+    return c && (`custom:${c.id}` as const);
+  };
+  take(customNamed(tracker ? columnsFor(custom, tracker) : custom));
+  take((n) => (skip(n) ? undefined : IMPORT_FIELDS.find((f) => !used.has(f.key) && f.aliases.includes(n))?.key));
+  take(customNamed(custom));
   // Pass 2: the header contains a longer alias (e.g. "Date Completed (MM/DD)").
   ns.forEach((n, i) => {
     if (out[i] !== 'ignore' || skip(n) || DERIVED.some((d) => n === d || n.startsWith(`${d} `))) return;
@@ -213,14 +232,29 @@ function parseFirstPass(raw: string): FirstPass['status'] | null {
   return null;
 }
 
-/** Names in the Assigned To column that don't match anyone on the team. */
+/** "N/A" in a file: the value was never tracked. */
+const isNA = (s: string) => /^(n\/?a|-)$/i.test(s.trim());
+
+/** A yes or no to "corrections required", or how many there were. */
+function parseCorrections(raw: string): FirstPass['status'] | null {
+  const s = raw.trim().toLowerCase();
+  if (/^(y|yes|true|x|[1-9]\d*)$/.test(s)) return 'corrections';
+  if (/^(n|no|none|false|0)$/.test(s)) return 'accurate';
+  return parseFirstPass(raw);
+}
+
+/** The people named in a cell that can hold several. */
+const splitNames = (raw: string) => raw.split(/[;|\n]/).map((x) => x.trim()).filter(Boolean);
+
+/** Names in the people columns that don't match anyone on the team. */
 export function unknownNames(rows: string[][], mapping: MapTarget[], employees: Employee[]): string[] {
-  const idx = mapping.indexOf('assignee');
-  if (idx < 0) return [];
+  const cols = mapping.flatMap((m, i) => (m === 'assignee' || m === 'completedBy' || m === 'collaborators' ? [i] : []));
   const out = new Map<string, string>();
   for (const r of rows) {
-    const v = (r[idx] ?? '').trim();
-    if (v && !matchEmployee(v, employees) && !out.has(v.toLowerCase())) out.set(v.toLowerCase(), v);
+    for (const i of cols) {
+      const cell = (r[i] ?? '').trim();
+      for (const v of mapping[i] === 'collaborators' ? splitNames(cell) : [cell]) if (v && !matchEmployee(v, employees) && !out.has(v.toLowerCase())) out.set(v.toLowerCase(), v);
+    }
   }
   return [...out.values()];
 }
@@ -280,7 +314,7 @@ export function parseDate(raw: string): string | null | 'invalid' {
 
 function parseScore(raw: string): Score | null | 'invalid' {
   const s = raw.trim();
-  if (!s) return null;
+  if (!s || isNA(s)) return null;
   const n = Number(s);
   return Number.isInteger(n) && n >= 1 && n <= 5 ? (n as Score) : 'invalid';
 }
@@ -339,6 +373,8 @@ export function buildCandidates(opts: {
     return partial.length === 1 ? partial[0] : undefined;
   };
   const out: ImportCandidate[] = [];
+  /** The Internal ID in the file of each candidate that has one. */
+  const records = new Map<string, string>();
   const seenInFile = new Map<string, number>();
 
   rows.forEach((cells, i) => {
@@ -384,7 +420,7 @@ export function buildCandidates(opts: {
       else complexity.scores[k] = s;
     }
     const rb = get('rangeBoms');
-    if (rb) {
+    if (rb && !isNA(rb)) {
       const n = Number(rb);
       if (Number.isFinite(n) && n >= 0) complexity.rangeBoms = Math.floor(n);
       else warnings.push(`Range BOMs “${rb}” is not a number`);
@@ -396,12 +432,23 @@ export function buildCandidates(opts: {
     // Completed work with no scores at all never tracked complexity (older sheets): N/A, not "unscored".
     const untracked: UntrackedField[] = [];
     if (isDone && missingScores === criteria.length) untracked.push('complexity');
-    if (isDone && complexity.rangeBoms == null && (!fileHasRange || untracked.includes('complexity'))) untracked.push('rangeBoms');
-    const fpRaw = get('firstPass');
-    const fp = parseFirstPass(fpRaw);
-    if (fpRaw && !fp && !/^(n\/?a|-)$/i.test(fpRaw)) warnings.push(`First-pass “${fpRaw}” not recognized — marked N/A`);
+    if (isDone && complexity.rangeBoms == null && (!fileHasRange || isNA(rb) || untracked.includes('complexity'))) untracked.push('rangeBoms');
+    const fpRaw = get('firstPass') || get('corrections');
+    const fp = get('firstPass') ? parseFirstPass(fpRaw) : parseCorrections(fpRaw);
+    if (fpRaw && !fp && !isNA(fpRaw)) warnings.push(`First-pass “${fpRaw}” not recognized — marked N/A`);
     if (isDone && !fp) untracked.push('firstPass');
     if (missingScores > 0 && missingScores < criteria.length) warnings.push(`${missingScores} complexity score${missingScores > 1 ? 's' : ''} missing — assessment incomplete`);
+    const person = (name: string) => {
+      const e = findEmp(name);
+      if (!e && opts.nameMap?.[name.toLowerCase()] !== 'skip') warnings.push(`“${name}” is not on the team — left out`);
+      return e?.id;
+    };
+    const byRaw = get('completedBy');
+    const completedBy = (byRaw && person(byRaw)) || emp?.id || null;
+    const collaboratorIds = [...new Set(splitNames(get('collaborators')).map(person))].filter((x): x is string => !!x && x !== (isDone ? completedBy : emp?.id));
+    const exception = get('exception');
+    const correctionReason = get('correctionReason');
+    const record = get('record');
     const custom: Record<string, CustomValue> = {};
     for (const { i: ci, col } of customTargets) {
       const v = parseCustom(col, cells[ci] ?? '');
@@ -421,7 +468,7 @@ export function buildCandidates(opts: {
 
     const sameBnp = bpNumber ? existing.filter((p) => p.bpNumber.toLowerCase() === bpNumber.toLowerCase()) : [];
     // Same B&P *and* same kickoff date = duplicate. A repeated B&P alone may be a refresh.
-    const dup = kickoff ? sameBnp.find((p) => p.kickoffDate === kickoff) ?? null : null;
+    const dup = kickoff ? sameBnp.find((p) => p.kickoffDate === kickoff || p.rounds?.some((r) => r.kickoffDate === kickoff)) ?? null : null;
     if (dup) warnings.push('Matches an existing record (same B&P and kickoff) — skipped by default');
     else if (sameBnp.length) warnings.push(`B&P already exists (${sameBnp.length} record${sameBnp.length > 1 ? 's' : ''}) — imported as a separate record`);
     const fileKey = `${bpNumber.toLowerCase()}|${kickoff}`;
@@ -445,18 +492,18 @@ export function buildCandidates(opts: {
       planningStartDate: cat?.usesPlanningStart ? planning : null,
       dueDate: due,
       completedDate: completed,
-      collaboratorIds: [],
+      collaboratorIds,
       rounds: [],
       checklist: [],
-      completedBy: isCompleted ? emp?.id ?? null : null,
+      completedBy: isCompleted ? completedBy : null,
       partNumber: get('part'),
       tagIds,
       isRefresh: explicitRefresh,
       originalId: null,
       complexity,
       complexitySnapshot: null,
-      firstPass: { status: fp ?? opts.defaultFirstPass ?? 'accurate' },
-      deliveryException: null,
+      firstPass: { status: fp ?? opts.defaultFirstPass ?? 'accurate', ...(correctionReason && fp === 'corrections' && { reason: correctionReason }) },
+      deliveryException: exception && isCompleted && !isNA(exception) ? { reason: exception, recordedAt: opts.now, recordedBy: opts.actor } : null,
       untracked,
       ...(Object.keys(custom).length ? { custom } : {}),
       notes: notesText ? [{ id: `${id}-n1`, at: opts.now, author: opts.actor, text: notesText, pinned: false }] : [],
@@ -470,7 +517,54 @@ export function buildCandidates(opts: {
       const orig = sameBnp.filter((p) => p.status === 'completed').sort((a, b) => (b.completedDate ?? '').localeCompare(a.completedDate ?? ''))[0];
       proposal.originalId = orig?.id ?? null;
     }
+    if (record) records.set(id, record);
     out.push({ rowNumber: (opts.rowNumbers?.[i] ?? i + 2), proposal, errors, warnings, duplicateOf: dup?.id ?? null, sameBnp: sameBnp.length, refreshHint, include: errors.length === 0 && !dup && !inFileDup && !skipped });
   });
-  return out;
+  return foldRounds(out, records, opts.now);
+}
+
+/**
+ * The full export has a row for each round of a proposal, oldest first, sharing an Internal ID. Put
+ * them back together: the last row is the proposal and the finished ones before it its earlier rounds.
+ */
+function foldRounds(list: ImportCandidate[], records: Map<string, string>, now: string): ImportCandidate[] {
+  const groups = new Map<string, ImportCandidate[]>();
+  for (const c of list) {
+    const id = records.get(c.proposal.id);
+    if (id) groups.set(id, [...(groups.get(id) ?? []), c]);
+  }
+  const folded = new Set<ImportCandidate>();
+  const replaced = new Map<ImportCandidate, ImportCandidate>();
+  for (const group of groups.values()) {
+    const last = group[group.length - 1];
+    const earlier = group.slice(0, -1);
+    if (!earlier.length || earlier.some((c) => c.proposal.status !== 'completed' || c.proposal.bpNumber !== last.proposal.bpNumber)) continue;
+    const rounds = earlier.map(({ proposal: p }): ProposalRound => ({
+      isRefresh: p.isRefresh,
+      kickoffDate: p.kickoffDate,
+      planningStartDate: p.planningStartDate,
+      dueDate: p.dueDate,
+      completedDate: p.completedDate,
+      completedBy: p.completedBy,
+      collaboratorIds: p.collaboratorIds,
+      partNumber: p.partNumber,
+      complexity: p.complexity,
+      complexitySnapshot: p.complexitySnapshot,
+      firstPass: p.firstPass,
+      deliveryException: p.deliveryException,
+      untracked: p.untracked ?? [],
+      archivedAt: now,
+    }));
+    const note = (c: ImportCandidate) => (x: string) => `Earlier round (row ${c.rowNumber}): ${x}`;
+    earlier.forEach((c) => folded.add(c));
+    replaced.set(last, {
+      ...last,
+      proposal: { ...last.proposal, rounds },
+      errors: [...last.errors, ...earlier.flatMap((c) => c.errors.map(note(c)))],
+      warnings: [...last.warnings, ...earlier.flatMap((c) => c.warnings.map(note(c)))],
+      duplicateOf: last.duplicateOf ?? earlier.find((c) => c.duplicateOf)?.duplicateOf ?? null,
+      include: group.every((c) => c.include),
+    });
+  }
+  return list.filter((c) => !folded.has(c)).map((c) => replaced.get(c) ?? c);
 }

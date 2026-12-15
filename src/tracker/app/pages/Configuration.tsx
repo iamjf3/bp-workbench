@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { buildRows, completedIn, firstPassStats, leadStats, monthlySeries, onTimeStats } from '../domain/analytics';
+import { buildRows, completedIn, expandRounds, firstPassStats, leadStats, monthlySeries, onTimeStats } from '../domain/analytics';
 import { downloadText, toCSV } from '../domain/csv';
 import { LTA_TRACKER } from '../domain/columns';
 import { fmtDateTime, MONTHS_SHORT, todayISO } from '../domain/dates';
 import { defaultScoringConfig } from '../domain/defaults';
 import { goalTarget, isIndividual } from '../domain/goals';
-import { emptyComplexity, validateScoringConfig } from '../domain/scoring';
-import type { AppData, CategoryId, ComplexityConfig, ComplexityInputs, CriterionId, Settings, Tag } from '../domain/types';
+import { emptyComplexity, shownScore, validateScoringConfig } from '../domain/scoring';
+import type { AppData, CategoryId, ComplexityConfig, ComplexityInputs, CriterionId, Settings, Tag, UntrackedField } from '../domain/types';
 import { useLookups, useLtaGoal } from '../state/hooks';
 import { setLocalUser, store, useData, useLocalUser, useStore } from '../state/store';
 import { navigate, toast, useUI } from '../state/ui';
@@ -579,15 +579,20 @@ function DataSection() {
   const exportAll = () => {
     // Columns only LTAs use have nothing to show here.
     const custom = data.settings.customColumns.filter((c) => !c.categories.length || c.categories.some((id) => id !== LTA_TRACKER));
-    const head = ['Internal ID', 'B&P Number', 'Proposal Category', 'Assigned To', 'Status', 'Kickoff Date', 'Planning Start Date', 'Due Date', 'Date Completed', 'Completed By', 'Part Number', 'Line Items', 'Line Item Score', 'Commodity Groups', 'Commodity Group Score', 'New Supplier Score', 'Obsolescence Score', 'Other Engineering Support Score', 'Range BOMs', 'Tags', 'Refresh', 'Original Internal ID', 'First Pass', 'Correction Reason', 'Delivery Exception', 'Source', 'Notes', ...custom.map((c) => c.name)];
-    const rows = data.proposals.map((p) => [
-      p.id, p.bpNumber, L.catById.get(p.category)?.name, L.exportName(p.assigneeId), p.status, p.kickoffDate, p.planningStartDate, p.dueDate, p.completedDate,
-      L.exportName(p.completedBy), p.partNumber, p.complexity.lineItemCount, p.complexity.scores.lineItems, p.complexity.commodityGroupCount,
-      p.complexity.scores.commodity, p.complexity.scores.supplier, p.complexity.scores.obsolescence, p.complexity.scores.otherEng, p.complexity.rangeBoms,
-      p.tagIds.map((t) => L.tagById.get(t)?.name).join('; '), p.isRefresh ? 'Yes' : 'No', p.originalId, p.firstPass.status, p.firstPass.reason, p.deliveryException?.reason, p.source,
-      p.notes.map((n) => `[${n.at.slice(0, 10)} ${n.author}] ${n.text}`).join(' | '),
-      ...custom.map((c) => customCsvValue(c, p.custom?.[c.id])),
-    ]);
+    const head = ['Internal ID', 'Round', 'B&P Number', 'Proposal Category', 'Assigned To', 'Status', 'Kickoff Date', 'Planning Start Date', 'Due Date', 'Date Completed', 'Completed By', 'Collaborators', 'Part Number', 'Line Items', 'Line Item Score', 'Commodity Groups', 'Commodity Group Score', 'New Supplier Score', 'Obsolescence Score', 'Other Engineering Support Score', 'Range BOMs', 'Tags', 'Refresh', 'Original Internal ID', 'First Pass', 'Correction Reason', 'Delivery Exception', 'Source', 'Notes', ...custom.map((c) => c.name)];
+    // One row per round, oldest first, so earlier completions keep their own dates, people and results.
+    const rows = data.proposals.flatMap(expandRounds).map(({ p, round, historical }) => {
+      const na = (f: UntrackedField) => !!p.untracked?.includes(f);
+      const score = (id: CriterionId) => (na('complexity') ? 'N/A' : shownScore(L.config.criteria.find((c) => c.id === id)!, p));
+      return [
+        p.id, round + 1, p.bpNumber, L.catById.get(p.category)?.name, L.exportName(p.assigneeId), p.status, p.kickoffDate, p.planningStartDate, p.dueDate, p.completedDate,
+        L.exportName(p.completedBy), p.collaboratorIds.map(L.exportName).join('; '), p.partNumber, p.complexity.lineItemCount, score('lineItems'), p.complexity.commodityGroupCount,
+        score('commodity'), score('supplier'), score('obsolescence'), score('otherEng'), p.complexity.rangeBoms ?? (na('rangeBoms') ? 'N/A' : null),
+        p.tagIds.map((t) => L.tagById.get(t)?.name).join('; '), p.isRefresh ? 'Yes' : 'No', p.originalId, na('firstPass') ? 'N/A' : p.firstPass.status, p.firstPass.reason, p.deliveryException?.reason, p.source,
+        historical ? null : p.notes.map((n) => `[${n.at.slice(0, 10)} ${n.author}] ${n.text}`).join(' | '),
+        ...custom.map((c) => customCsvValue(c, p.custom?.[c.id])),
+      ];
+    });
     downloadText(`bp-tracker-all-proposals-${todayISO()}.csv`, toCSV([head, ...rows]));
   };
 
@@ -626,7 +631,7 @@ function DataSection() {
       </div>
       <div className="action-grid">
         <ActionCard title="Import proposals" body="CSV per category with column mapping, preview, validation and duplicate checks." button={<Button icon={<IconUpload size={16} />} onClick={() => setImportOpen(true)}>Import CSV</Button>} />
-        <ActionCard title="Export proposal records" body="Every proposal with all fields, notes and tags (opens in Excel)." button={<Button icon={<IconDownload size={16} />} onClick={exportAll}>Export CSV</Button>} />
+        <ActionCard title="Export proposal records" body="Every proposal with all fields, notes and tags, one row per refresh round (opens in Excel)." button={<Button icon={<IconDownload size={16} />} onClick={exportAll}>Export CSV</Button>} />
         <ActionCard title="Export analytical summary" body="Monthly and YTD metrics for the team, each employee and each category." button={<Button icon={<IconDownload size={16} />} onClick={exportSummary}>Export summary</Button>} />
       </div>
       <ImportWizard open={importOpen} onClose={() => setImportOpen(false)} />

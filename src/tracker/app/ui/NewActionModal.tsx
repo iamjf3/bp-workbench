@@ -444,7 +444,7 @@ export function AddRefreshModal({ proposalId, onClose }: { proposalId: string | 
   const n = (p.rounds?.length ?? 0) + 1;
   const submit = () => {
     if (!valid) return;
-    store.addRefresh(p.id, {
+    const added = store.addRefresh(p.id, {
       requestedDate: requested,
       dueDate: due,
       assigneeId,
@@ -452,6 +452,10 @@ export function AddRefreshModal({ proposalId, onClose }: { proposalId: string | 
       note,
     });
     onClose();
+    if (!added) {
+      toast(`${p.bpNumber} was just reopened by someone else, so no refresh was added.`, { tone: 'error' });
+      return;
+    }
     toast(`Refresh added to ${p.bpNumber}. It's back on ${L.empById.get(assigneeId)?.displayName}'s board.`, {
       tone: 'success',
       action: { label: 'Undo', run: store.undoLatest() },

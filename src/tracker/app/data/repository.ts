@@ -1,3 +1,4 @@
+import { mergeRecord, same } from '../domain/merge';
 import type { AppData } from '../domain/types';
 
 /**
@@ -15,7 +16,7 @@ export interface DataRepository {
   /** Live repositories: receive other users' changes and connection status. */
   listen?(h: LiveHandlers): void;
   status?(): LiveStatus;
-  /** Replace the whole shared dataset (reset demo, restore backup). Fails, changing nothing, when the server can't be reached. */
+  /** Replace the whole dataset (reset demo, restore backup). Fails, changing nothing, when a shared workspace can't be reached. */
   replace?(data: AppData): Promise<void>;
 }
 

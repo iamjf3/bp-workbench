@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Row } from '../../domain/analytics';
 import type { TrackerColumn } from '../../domain/columns';
 import { fmtDate, isValidISO } from '../../domain/dates';
-import { computeComplexity, effectiveScore, scoreFromCount, snapshotResult } from '../../domain/scoring';
+import { computeComplexity, scoreFromCount, shownScore, snapshotResult } from '../../domain/scoring';
 import type { Criterion, CustomValue, Proposal, Score } from '../../domain/types';
 import { useLookups, type Lookups } from '../../state/hooks';
 import { store, useData } from '../../state/store';
@@ -28,7 +28,7 @@ export function csvValue(col: TrackerColumn, r: Row, L: Lookups): string | numbe
     case 'part': return p.partNumber;
     case 'lineItems': case 'commodity': case 'supplier': case 'obsolescence': case 'otherEng':
       if (r.complexity.notTracked) return 'N/A';
-      return effectiveScore(L.config.criteria.find((c) => c.id === k)!, p.complexity);
+      return shownScore(L.config.criteria.find((c) => c.id === k)!, p);
     case 'rangeBoms': return p.complexity.rangeBoms ?? (p.untracked?.includes('rangeBoms') ? 'N/A' : null);
     case 'weighted': if (r.complexity.notTracked) return 'N/A';
       return r.complexity.final == null ? '' : Math.round(r.complexity.final * 100) / 100;
@@ -266,7 +266,7 @@ function OriginalCell({ id }: { id: string | null | undefined }) {
 
 function ScoreCell({ p, criterion }: { p: Proposal; criterion: Criterion }) {
   const pop = usePopover();
-  const score = effectiveScore(criterion, p.complexity);
+  const score = shownScore(criterion, p);
   const derived = (criterion.id === 'lineItems' && p.complexity.lineItemCount != null) || (criterion.id === 'commodity' && p.complexity.commodityGroupCount != null);
   const count = criterion.id === 'lineItems' ? p.complexity.lineItemCount : criterion.id === 'commodity' ? p.complexity.commodityGroupCount : undefined;
   const set = (s: Score | null) => {

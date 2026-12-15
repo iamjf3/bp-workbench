@@ -80,6 +80,12 @@ const snapshot = z
   })
   .nullable();
 const untracked = z.array(z.enum(["complexity", "rangeBoms", "firstPass"])).max(3);
+const complexity = z.object({
+  lineItemCount: count.nullable(),
+  commodityGroupCount: count.nullable(),
+  scores: z.record(criterion, score.nullable()),
+  rangeBoms: count.nullable(),
+});
 const round = z.object({
   isRefresh: z.boolean(),
   kickoffDate: day.nullable(),
@@ -89,6 +95,8 @@ const round = z.object({
   completedBy: id.nullable(),
   collaboratorIds: z.array(id).max(50),
   partNumber: line(400),
+  // Rounds archived before the tracker kept their inputs don't have them.
+  complexity: complexity.optional(),
   complexitySnapshot: snapshot,
   firstPass,
   deliveryException,
@@ -113,12 +121,7 @@ const proposals = z.object({
   tagIds: z.array(id).max(100),
   isRefresh: z.boolean(),
   originalId: id.nullable(),
-  complexity: z.object({
-    lineItemCount: count.nullable(),
-    commodityGroupCount: count.nullable(),
-    scores: z.record(criterion, score.nullable()),
-    rangeBoms: count.nullable(),
-  }),
+  complexity,
   complexitySnapshot: snapshot,
   firstPass,
   deliveryException,

@@ -198,7 +198,7 @@ export function Modal({ open, onClose, title, children, footer, width = 620 }: {
   if (!mounted) return null;
   return (
     <Portal>
-      <div className={cx('overlay', closing && 'is-closing')} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={cx('overlay', closing && 'is-closing')} inert={!open} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
         <div ref={ref} className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId} style={{ width: '100%', maxWidth: width }}>
           <header className="modal-head">
             <h2 id={titleId}>{title}</h2>
@@ -223,7 +223,7 @@ export function Drawer({ open, onClose, children, width = 680, label }: { open: 
   return (
     <Portal>
       <div className={cx('drawer-scrim', closing && 'is-closing')} onMouseDown={onClose} />
-      <aside ref={ref} className={cx('drawer', closing && 'is-closing')} style={{ width }} role="dialog" aria-modal="true" aria-label={label}>
+      <aside ref={ref} inert={!open} className={cx('drawer', closing && 'is-closing')} style={{ width }} role="dialog" aria-modal="true" aria-label={label}>
         {children}
       </aside>
     </Portal>

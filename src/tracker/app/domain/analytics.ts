@@ -1,5 +1,5 @@
 import { businessDaysBetween, diffDays, endOfMonth, isValidISO, monthKey } from './dates';
-import { proposalComplexity, type ProposalComplexity } from './scoring';
+import { emptyComplexity, proposalComplexity, type ProposalComplexity } from './scoring';
 import type {
   Category,
   CategoryId,
@@ -75,6 +75,8 @@ export function expandRounds(p: Proposal): { key: string; p: Proposal; round: nu
       completedBy: r.completedBy,
       collaboratorIds: r.collaboratorIds,
       partNumber: r.partNumber,
+      // Never the current round's inputs: an unscored round stays unscored.
+      complexity: r.complexity ?? { ...emptyComplexity(), ...(r.complexitySnapshot && { scores: { ...emptyComplexity().scores, ...r.complexitySnapshot.scores } }) },
       complexitySnapshot: r.complexitySnapshot,
       firstPass: r.firstPass,
       deliveryException: r.deliveryException,
@@ -447,8 +449,12 @@ export function monthlySeries(
   const todayKey = monthKey(today);
   // Months before the first record in the dataset are No Data, not zero.
   const firstKey = rows.reduce<string | null>((min, r) => {
-    const k = r.p.kickoffDate ? monthKey(r.p.kickoffDate) : null;
-    return k && (!min || k < min) ? k : min;
+    // Completed work can be older than the first kickoff on record: older files often have no kickoff dates.
+    for (const d of metric === 'incoming' ? [r.p.kickoffDate] : [r.p.kickoffDate, r.p.completedDate]) {
+      const k = d ? monthKey(d) : null;
+      if (k && (!min || k < min)) min = k;
+    }
+    return min;
   }, null);
   for (let m = 1; m <= 12; m++) {
     const key = `${year}-${String(m).padStart(2, '0')}`;

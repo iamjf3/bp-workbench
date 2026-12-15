@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { diffDays, fmtDate, fmtDateTime, isValidISO, relativeDays } from '../domain/dates';
 import { CORRECTION_REASONS, EXCEPTION_REASONS, TAG_SWATCH } from './uiConstants';
 import { computeComplexity, snapshotResult } from '../domain/scoring';
+import { merge3 } from '../domain/merge';
 import type { Activity, ComplexityInputs, Note, Proposal } from '../domain/types';
 import { useLookups } from '../state/hooks';
 import { store, useData, useRows } from '../state/store';
@@ -249,7 +250,7 @@ function DetailsTab({ p, goNotes }: { p: Proposal; goNotes: () => void }) {
       </div>
       {dateWarn && <div className="inline-warn">{dateWarn}</div>}
       <Field label="Collaborators" hint="Collaborators share credit for this proposal in analytics.">
-        <CollaboratorPicker employees={L.employees} ownerId={p.assigneeId} value={p.collaboratorIds} onChange={(collaboratorIds) => up({ collaboratorIds })} />
+        <CollaboratorPicker employees={L.employees} ownerId={(p.status === 'completed' && p.completedBy) || p.assigneeId} value={p.collaboratorIds} onChange={(collaboratorIds) => up({ collaboratorIds })} />
       </Field>
       <Field label="Tags">
         <TagPicker tags={L.tags} value={p.tagIds} onChange={(tagIds) => up({ tagIds })} onCreate={(name) => store.addTag(name, TAG_SWATCH)} />
@@ -391,20 +392,27 @@ function ComplexityTab({ p }: { p: Proposal }) {
   const cat = L.catById.get(p.category);
   const [draft, setDraft] = useState<ComplexityInputs>(p.complexity);
   const [unlocked, setUnlocked] = useState(false);
-  const pending = useRef<{ timer: ReturnType<typeof setTimeout>; run: () => void } | null>(null);
-  useEffect(() => setDraft(p.complexity), [p.complexity]);
+  /** A change not saved yet, with the scores it was made on, so what others score meanwhile is kept. */
+  const pending = useRef<{ timer: ReturnType<typeof setTimeout>; run: () => void; from: ComplexityInputs; next: ComplexityInputs } | null>(null);
+  useEffect(() => {
+    const w = pending.current;
+    setDraft(w ? merge3(w.from, w.next, p.complexity) : p.complexity);
+  }, [p.complexity]);
   const completed = p.status === 'completed';
   const snap = p.complexitySnapshot;
   const snapConfig = snap ? versions.find((v) => v.version === snap.configVersion) ?? L.config : L.config;
   const live = useMemo(() => computeComplexity(p.complexity, L.config, cat), [p.complexity, L.config, cat]);
   const commit = (next: ComplexityInputs) => {
+    // The screen shows everyone's latest plus our unsaved changes, so the difference is what to save.
+    const from = p.complexity;
     setDraft(next);
     if (pending.current) clearTimeout(pending.current.timer);
     const run = () => {
       pending.current = null;
-      store.scoreProposal(p.id, next);
+      const latest = store.get(p.id)?.complexity;
+      if (latest) store.scoreProposal(p.id, merge3(from, next, latest));
     };
-    pending.current = { run, timer: setTimeout(run, 450) };
+    pending.current = { run, from, next, timer: setTimeout(run, 450) };
   };
   // Closing the proposal right after a change still saves it.
   useEffect(

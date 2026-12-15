@@ -163,6 +163,8 @@ export interface ProposalRound {
   completedBy: string | null;
   collaboratorIds: string[];
   partNumber: string;
+  /** The inputs behind the snapshot. Rounds archived by an earlier version don't have them. */
+  complexity?: ComplexityInputs;
   complexitySnapshot: ComplexitySnapshot | null;
   firstPass: FirstPass;
   deliveryException: DeliveryException | null;

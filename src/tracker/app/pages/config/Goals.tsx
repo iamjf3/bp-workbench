@@ -197,7 +197,7 @@ function GoalEditor({ open, goal, onClose }: { open: boolean; goal: Goal | null;
   const isLta = goal?.id === LTA_GOAL_ID;
   const manual = draft.metric === 'manual';
   // A changed metric renames the goal only while its name still matches the old one.
-  const pickMetric = (m: GoalMetric) => up({ metric: m, personTargets: {}, ...((!draft.name.trim() || draft.name === GOAL_METRICS[draft.metric].label) && { name: m === 'manual' ? '' : GOAL_METRICS[m].label }) });
+  const pickMetric = (m: GoalMetric) => m !== draft.metric && up({ metric: m, personTargets: {}, ...((!draft.name.trim() || draft.name === GOAL_METRICS[draft.metric].label) && { name: m === 'manual' ? '' : GOAL_METRICS[m].label }) });
   const name = draft.name.trim() || (manual ? '' : metric.label);
   const n = parseTarget(draft.metric, target);
   const save = () => {

@@ -87,7 +87,7 @@ export function mergeRecord<T>(base: T | null, ours: T | null, theirs: T | null)
  * Take back one change (`before` → `after`) from a record that may have changed since. Only values
  * still as that change left them go back, and a record someone else has deleted stays deleted.
  */
-export function revertChange<T>(before: T | null, after: T | null, current: T | null): T | null {
+export function revertChange<T>(before: T | null, after: T | null, current: T | null, merge = mergeRecord<T>): T | null {
   if (current == null && after != null) return null;
-  return mergeRecord(after, current, before);
+  return merge(after, current, before);
 }

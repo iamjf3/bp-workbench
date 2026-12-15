@@ -77,7 +77,7 @@ export function Analytics() {
   const todayKey = today.slice(0, 7);
   const isFutureMonth = (m: number) => `${st.year}-${String(m).padStart(2, '0')}` > todayKey;
   const filtered = st.employeeIds.length + st.categoryIds.length + st.tiers.length > 0 || st.refresh !== 'all';
-  const individualId = st.individualId ?? L.activeEmployees[0]?.id ?? L.employees[0]?.id;
+  const individualId = route.query.get('employee') ?? st.individualId ?? L.activeEmployees[0]?.id ?? L.employees[0]?.id;
   const individual = L.empById.get(individualId ?? '');
 
   const downloadPdf = async () => {
@@ -218,7 +218,7 @@ export function Analytics() {
         {view === 'team' ? (
           <TeamAnalytics scope={scope} onEmployee={(id) => navigate('analytics', { view: 'individual', employee: id })} />
         ) : (
-          <IndividualAnalytics scope={scope} employeeId={individualId} onSelect={(id) => set({ individualId: id })} />
+          <IndividualAnalytics scope={scope} employeeId={individualId} onSelect={(id) => navigate('analytics', { view: 'individual', employee: id })} />
         )}
       </div>
     </div>

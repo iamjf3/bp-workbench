@@ -95,6 +95,10 @@ export function CustomColumnModal({ open, onClose, column, tracker, after }: { o
 
   const used = column ? usage.get(column.id) ?? 0 : 0;
   const typeLocked = editing && used > 0;
+  // Someone filled it in while this was open: the type can't change anymore.
+  useEffect(() => {
+    if (typeLocked && column) setType(column.type);
+  }, [typeLocked, column]);
   const trimmed = name.trim();
   const dup = all.some((c) => c.id !== column?.id && c.name.trim().toLowerCase() === trimmed.toLowerCase());
   const pendingOpts = newOpt.trim() ? [...options, newOpt.trim()] : options;
@@ -118,7 +122,11 @@ export function CustomColumnModal({ open, onClose, column, tracker, after }: { o
     // Empty means every proposal type, including ones added later.
     const categories = !cats.includes(LTA_TRACKER) && types.every((id) => cats.includes(id)) ? [] : cats;
     if (column) {
-      store.updateCustomColumn(column.id, { name: trimmed, type, options: pendingOpts, categories });
+      if (!store.updateCustomColumn(column.id, { name: trimmed, type, options: pendingOpts, categories })) {
+        toast(`“${column.name}” was just changed by someone else, so it wasn’t saved. Open it again to continue.`, { tone: 'error' });
+        onClose();
+        return;
+      }
       toast(`“${trimmed}” column updated`, { tone: 'success' });
     } else {
       const id = store.addCustomColumn({ name: trimmed, type, options: pendingOpts, categories });

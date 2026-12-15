@@ -137,7 +137,7 @@ export function ImportWizard({ open, onClose, defaultCategory }: { open: boolean
     setError('');
     setRaw(rows);
     setHeaderIndex(h);
-    setMapping(autoMap(rows[h] ?? [], customCols, store.columnLayout(cat).labels));
+    setMapping(autoMap(rows[h] ?? [], customCols, store.columnLayout(cat).labels, cat));
     setStep(2);
   };
 
@@ -182,7 +182,7 @@ export function ImportWizard({ open, onClose, defaultCategory }: { open: boolean
 
   const changeHeaderRow = (i: number) => {
     setHeaderIndex(i);
-    setMapping(autoMap(raw[i] ?? [], customCols, store.columnLayout(category).labels));
+    setMapping(autoMap(raw[i] ?? [], customCols, store.columnLayout(category).labels, category));
   };
 
   /** Build (or rebuild) the review list with the current name resolutions. */
@@ -274,7 +274,7 @@ export function ImportWizard({ open, onClose, defaultCategory }: { open: boolean
       toast('A proposal type in this file was just removed by someone else. Go back and choose another.', { tone: 'error' });
       return;
     }
-    const usedEmp = new Set(list.map((p) => p.assigneeId));
+    const usedEmp = new Set(list.flatMap((p) => [p, ...p.rounds].flatMap((x) => [x.completedBy, ...x.collaboratorIds])).concat(list.map((p) => p.assigneeId)));
     const emps = newEmps.filter((e) => usedEmp.has(e.id));
     store.importEmployees(emps);
     for (const c of newCols) store.addCustomColumn({ id: c.id, name: c.name, type: c.type, options: c.options, categories: c.categories });

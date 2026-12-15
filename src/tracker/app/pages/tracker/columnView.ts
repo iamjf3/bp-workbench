@@ -1,6 +1,6 @@
 import type { Row } from '../../domain/analytics';
 import type { TrackerColumn } from '../../domain/columns';
-import { effectiveScore } from '../../domain/scoring';
+import { shownScore } from '../../domain/scoring';
 import type { CriterionId, CustomColumnType } from '../../domain/types';
 import type { Lookups } from '../../state/hooks';
 import { customSortValue } from '../../ui/CustomColumns';
@@ -18,7 +18,7 @@ interface View {
 const score = (id: CriterionId): View => ({
   width: 112,
   align: 'center',
-  sort: (r, L) => effectiveScore(L.config.criteria.find((c) => c.id === id)!, r.p.complexity),
+  sort: (r, L) => shownScore(L.config.criteria.find((c) => c.id === id)!, r.p),
 });
 const flag = (v: boolean | null) => (v == null ? null : Number(v));
 
