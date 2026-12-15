@@ -39,6 +39,53 @@ records out of static assets and caches. Per-request nonced HTML and authenticat
 API responses must be no-store at every proxy layer. Configure HSTS only at the
 correct HTTPS boundary, considering the organization's subdomain policy.
 
+## Hosting on Cloudflare Workers with a Neon database
+
+One way to put the workbench online for a team: the app runs on Cloudflare Workers (built with
+OpenNext), and its PostgreSQL database is on Neon, reached through Cloudflare Hyperdrive, a
+connection pool. It keeps every rule in this guide: real PostgreSQL transactions, server-side
+sign-in and roles, and no credentials or deployment identifiers in the repository. Following
+these steps is not company security approval; the gates above still apply before real records.
+
+1. **Neon.** Create a project in the region nearest your team. Copy its **direct** connection
+   string (turn connection pooling off when copying it; Hyperdrive does the pooling). It looks
+   like `postgresql://user:password@ep-….neon.tech/neondb?sslmode=require`.
+2. **Hyperdrive.** In the Cloudflare dashboard, open Hyperdrive, create a configuration with that
+   connection string, and **turn caching off**. Cached reads would hide other people's saves.
+   Copy the configuration's id. Using the dashboard keeps the password out of shell history.
+3. **Settings.** Copy `.env.cloudflare.example` to `.env.cloudflare` (git-ignored) and fill in
+   `APP_URL`, `CLOUDFLARE_HYPERDRIVE_ID` and `MIGRATION_DATABASE_URL` (the direct connection
+   string). `APP_URL` is `https://<worker name>.<your workers.dev subdomain>.workers.dev` unless
+   you route a custom domain to the Worker.
+4. **Sign in to Cloudflare** on this computer with `npx wrangler login`.
+5. **Deploy** with `npm run cf:deploy`. It writes the git-ignored `wrangler.jsonc`, applies
+   pending migrations to Neon, builds the Worker and uploads it. Run it again for each release.
+6. **Add people** with `npm run cf:provision -- --email … --name … --role MANAGER` (then
+   `--role ANALYST` for analysts). It asks for the password without showing it.
+
+How it fits together:
+
+- `src/server/db.ts` uses one shared Prisma client on a Node server. On Workers each request gets
+  its own client, connected through the `HYPERDRIVE` binding, because a Worker's database
+  connection can't be shared between requests.
+- `scripts/cloudflare.mjs` empties the copy of local `.env` values that OpenNext puts into the
+  Worker, so this computer's settings are never uploaded. The Worker reads only its own vars
+  (`APP_URL`, optional `SESSION_TTL_HOURS`) and the Hyperdrive binding.
+- `npm run test:e2e:cloudflare` runs the browser tests against the Worker build served locally
+  by `wrangler dev` and connected to the test database (`npm run cf:preview` does the same with
+  `PREVIEW_DATABASE_URL`).
+
+Cost notes, as of December 2026 (check the providers' current terms):
+
+- Cloudflare's free Workers plan allows 10 ms of processor time per request. Sign-in's password
+  check alone takes longer by design, so plan on Workers Paid (US$5 a month).
+- Neon's free plan includes 1 GB of storage per project, plenty for a workbench that stores text
+  only, and 100 compute hours a month at the smallest size. The database runs while anyone has a
+  workbench page open, because open pages check for changes every five seconds, and Neon stops
+  it a few minutes after the last page closes. A team working office hours uses about half the
+  allowance; pages left open overnight use more. When the allowance runs out the database pauses
+  until the next month unless you upgrade.
+
 ## Backup and restore acceptance
 
 Use PostgreSQL-native tooling or an approved managed backup service. A backup file

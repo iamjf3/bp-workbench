@@ -8,6 +8,8 @@ const config = [
   {
     ignores: [
       ".next/**",
+      ".open-next/**",
+      ".wrangler/**",
       ".local/**",
       "node_modules/**",
       "coverage/**",

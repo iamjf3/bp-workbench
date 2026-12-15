@@ -16,6 +16,9 @@ no employer or customer branding. Keep its dependencies, source history and data
 - Tracker changes go through `src/server/tracker/ops.ts`, which applies the same roles, ownership,
   validation and audit rules as `src/server/actions.ts`.
 - Shared PostgreSQL with real transactions and version/conflict checks. No D1 transaction shim.
+  On Cloudflare Workers it is reached through Hyperdrive with caching off, one Prisma client per
+  request (`src/server/db.ts`). `wrangler.jsonc` and `.env.cloudflare` are generated or local and
+  never committed; `scripts/cloudflare.mjs` keeps local `.env` values out of the Worker.
 - Several people work at once. Open pages follow `GET /api/changes` and reload when it moves; the
   tracker merges field by field. An open form keeps the version it opened with, so a stale save
   gets a conflict instead of overwriting someone else's change.

@@ -121,6 +121,9 @@ For local production-mode checks: `npm run build`, then `npm start`. Both dev an
 start listen on loopback by default. Deploying to a wider network requires a
 deliberate hosting change and the security/operations gates below.
 
+To put it online for a team, see
+[Hosting on Cloudflare Workers with a Neon database](docs/OPERATIONS.md#hosting-on-cloudflare-workers-with-a-neon-database).
+
 ## Commands and test safety
 
 | Command                              | Effect                                                             |

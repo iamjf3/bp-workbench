@@ -12,6 +12,15 @@ Zod 4.6.7 and Vitest 4.1.12. React / React DOM remain pinned to 19.2.3 and Prism
 remains 6.19.3. Consult the actual install's `npm audit` report and upstream
 advisories; neither this note nor a dependency's license establishes safety.
 
+## Cloudflare hosting (December 15, 2026)
+
+Hosting on Cloudflare Workers added `@opennextjs/cloudflare` 1.21.0 and `wrangler` 4.173.1
+(development only), and `@prisma/adapter-pg` 6.19.3 with `pg` 8.23.1, which the Worker uses to
+reach PostgreSQL through Hyperdrive. OpenNext 1.21.0 requires Next.js 15.5.29 or later, so
+Next.js and eslint-config-next moved from 15.5.28 to 15.5.29, and the `esbuild` override from
+0.28.1 to 0.28.2 to match OpenNext's pinned version. A Node server still uses Prisma's usual
+engine; only the Worker uses the adapter. The same checks apply to these pins.
+
 ## Transitive overrides
 
 The package currently pins these overrides:
@@ -19,7 +28,7 @@ The package currently pins these overrides:
 | Package        | Override | Review consideration                                                                                                                                                                                                  |
 | -------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `deepmerge-ts` | 8.0.0    | Major-version override in Prisma configuration tooling; changed Map defaults/types require review. The current application uses ordinary Prisma schema/configuration records, not custom recursive graph/Map merging. |
-| `esbuild`      | 0.28.1   | Build/test tooling compatibility must be verified with the pinned consumers.                                                                                                                                          |
+| `esbuild`      | 0.28.2   | Build/test tooling compatibility must be verified with the pinned consumers.                                                                                                                                          |
 | `postcss`      | 8.5.32   | Next.js/CSS processing must be verified in the production build.                                                                                                                                                      |
 | `sharp`        | 0.35.5   | Next optional image dependency/native binaries; review platform compatibility and its retained third-party license obligations.                                                                                       |
 

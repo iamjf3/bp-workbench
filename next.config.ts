@@ -7,6 +7,9 @@ const nextConfig: NextConfig = {
   // This directory is an independent application even while staged in a larger
   // checkout. Never trace parent files into a distributed server bundle.
   outputFileTracingRoot: path.resolve(process.cwd()),
+  // Keep Prisma out of the webpack bundle. On Cloudflare Workers the build then picks Prisma's
+  // Workers build of the client (see docs/OPERATIONS.md).
+  serverExternalPackages: ["@prisma/client", ".prisma/client"],
   async headers() {
     return [
       {

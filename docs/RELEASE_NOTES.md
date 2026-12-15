@@ -16,10 +16,14 @@ The proposal tracker is part of the workbench, and both use one record per propo
 - An open form that someone else's save has made outdated is refused with a conflict instead of
   overwriting their change.
 - The JF Concept mark in the header, sign-in page, browser tab and analytics PDF.
+- Hosting on Cloudflare Workers with a PostgreSQL database such as Neon, reached through
+  Hyperdrive: `npm run cf:deploy` and `npm run cf:provision`. See docs/OPERATIONS.md.
+- Every database connection uses UTC (new migration), so times saved through the Workers
+  driver are the same moments a Node server reads.
 
 ## Upgrading
 
-Run `npm ci`, `npm run db:generate` and `npm run db:migrate`. The migration keeps existing
+Run `npm ci`, `npm run db:generate` and `npm run db:migrate`. The migrations keep existing
 proposals. Their kickoff date is set to the day they were created, completed ones get the day
 they were last updated, and their type is Production; correct these on the tracker if needed.
 Proposal numbers are no longer unique in the database, because imported history can repeat a
@@ -29,15 +33,20 @@ number for each refresh. The server still refuses a new proposal whose number is
 
 Local macOS environment with PostgreSQL 16.13 and made-up records only:
 
-- 13 unit tests, 20 real-PostgreSQL service tests and 13 Chromium browser tests against a
-  production build passed, including two signed-in people editing the same proposal at once, along with TypeScript, ESLint and formatting checks.
+- 15 unit tests, 22 real-PostgreSQL service tests and 13 Chromium browser tests passed, the
+  browser tests both against a Node production build and against the Cloudflare Workers build
+  served locally by wrangler, including two signed-in people editing the same proposal at once,
+  along with TypeScript, ESLint and formatting checks.
 - The migration was applied to a database that already held proposals.
 - Pages were inspected at 1440, 1024, 768 and 375 pixels wide, an analytics PDF was
   exported, and CSV and Excel files were imported.
 
-`npm audit` reports 11 advisories (1 critical, 3 high, 7 moderate). All of them apply to
-dependencies already in 0.1.0, and the CI audit step fails until they are resolved. Not
-checked: other browsers, load with large teams, an independent security test.
+`npm audit` reports 14 advisories (1 critical, 3 high, 10 moderate). The critical and high
+ones were already in 0.1.0; the added moderate ones come through OpenNext's build-time minifier
+(terser), which runs on the building computer, not in the Worker. The CI audit step
+fails until the high and critical ones are resolved. Not
+checked: other browsers, load with large teams, an independent security test, and a real
+Cloudflare and Neon deployment.
 
 # 0.1.0 — October 27, 2026
 

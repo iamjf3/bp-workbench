@@ -17,5 +17,13 @@
     "paths": { "@/*": ["./src/*"] }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-  "exclude": ["node_modules", ".local", "coverage", "playwright-report", "test-results"]
+  "exclude": [
+    "node_modules",
+    ".local",
+    "coverage",
+    "playwright-report",
+    "test-results",
+    ".open-next",
+    ".wrangler"
+  ]
 }

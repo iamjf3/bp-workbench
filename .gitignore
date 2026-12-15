@@ -38,3 +38,9 @@ Thumbs.db
 /.idea/
 /.vscode/
 /src/generated/
+# Cloudflare: generated per deployment by scripts/cloudflare.mjs, and build output.
+/wrangler.jsonc
+/.open-next/
+/.wrangler/
+.dev.vars*
+!.env.cloudflare.example
