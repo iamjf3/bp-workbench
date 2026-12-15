@@ -1,6 +1,6 @@
 {
   "name": "proposal-workbench",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "description": "An independent, self-hosted Bids and Proposals workbench for engineering evaluation.",
@@ -17,14 +17,21 @@
     "test:e2e": "playwright test --config playwright.config.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
+    "sync:tracker": "node scripts/sync-tracker.mjs",
     "users:provision": "node --env-file-if-exists=.env --import tsx scripts/provision-user.ts",
     "provision-user": "node --env-file-if-exists=.env --import tsx scripts/provision-user.ts"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "5.3.0",
+    "@fontsource/barlow-semi-condensed": "5.3.0",
+    "@fontsource/ibm-plex-mono": "5.3.0",
     "@prisma/client": "6.19.3",
+    "html-to-image": "1.11.13",
+    "jspdf": "4.2.1",
     "next": "15.5.28",
     "react": "19.2.3",
     "react-dom": "19.2.3",
+    "read-excel-file": "9.3.20",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -35,6 +42,7 @@
     "@types/react-dom": "19.2.3",
     "eslint": "9.39.1",
     "eslint-config-next": "15.5.28",
+    "postcss-selector-parser": "7.2.1",
     "prettier": "3.8.1",
     "prisma": "6.19.3",
     "tsx": "4.21.0",

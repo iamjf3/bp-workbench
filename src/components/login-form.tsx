@@ -38,9 +38,7 @@ export function LoginForm() {
             <Icon name="layers" size={24} />
           </span>
           <span>
-            Proposal
-            <br />
-            <strong>Workbench</strong>
+            Proposal <strong>Workbench</strong>
           </span>
         </Link>
         <div className="login-message">

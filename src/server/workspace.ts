@@ -4,7 +4,32 @@ import { AppError } from "./errors";
 import { dateOnly, itemDto, quoteDto, strings, supplierDto } from "./dto";
 import { publicUser } from "./auth";
 import { deriveBomMetrics } from "@/domain/commercial";
-import type { Workspace } from "@/shared/contracts";
+import type { Proposal, Workspace } from "@/shared/contracts";
+import { proposalComplexity } from "@/tracker/app/domain/scoring";
+import type { Agreement } from "@/tracker/app/domain/types";
+import { loadCatalog } from "./tracker/cards";
+import { activeScoring, toCard, type Catalog, type ProposalRow } from "./tracker/project";
+
+/** The parts of the shared record that come from its tracker card. */
+function cardDetails(
+  row: ProposalRow,
+  catalog: Catalog,
+): Pick<Proposal, "partNumber" | "tier" | "latestNote"> {
+  const card = toCard(row, catalog.categories, catalog.settings);
+  const config = activeScoring(catalog);
+  const category = catalog.categories.find((value) => value.id === card.category);
+  const { tier: code } = proposalComplexity(card, config, category);
+  const tier = config.tiers.find((value) => value.code === code);
+  const note = card.notes.reduce<(typeof card.notes)[number] | null>(
+    (latest, value) => (!latest || value.at > latest.at ? value : latest),
+    null,
+  );
+  return {
+    partNumber: card.partNumber,
+    tier: tier ? { code: tier.code, label: tier.label, color: tier.color } : null,
+    latestNote: note && { text: note.text, author: note.author, at: note.at },
+  };
+}
 
 export async function workspace(user: User): Promise<Workspace> {
   // A bounded coherent snapshot; the UI must not silently work on a truncated BOM.
@@ -24,6 +49,7 @@ export async function workspace(user: User): Promise<Workspace> {
         reviews,
         notifications,
         audit,
+        catalog,
       ] = await Promise.all([
         tx.user.findMany({ where: { active: true }, orderBy: [{ role: "asc" }, { name: "asc" }] }),
         tx.contract.findMany({ orderBy: { number: "asc" }, take: 5001 }),
@@ -52,6 +78,7 @@ export async function workspace(user: User): Promise<Workspace> {
           orderBy: { createdAt: "desc" },
           take: 200,
         }),
+        loadCatalog(tx),
       ]);
       if (
         [contracts, proposals, boms, suppliers, rfqs].some((rows) => rows.length > 5000) ||
@@ -81,7 +108,20 @@ export async function workspace(user: User): Promise<Workspace> {
           customer: value.customer,
           contractId: value.contractId,
           ownerId: value.ownerId,
-          materialDueDate: dateOnly(value.materialDueDate),
+          materialDueDate: value.materialDueDate && dateOnly(value.materialDueDate),
+          kickoffDate: value.kickoffDate && dateOnly(value.kickoffDate),
+          completedDate: value.completedDate && dateOnly(value.completedDate),
+          category: value.category,
+          // Finished work, such as imported history, doesn't need filling in.
+          missing: [
+            value.status !== "COMPLETE" && !value.name && "name",
+            value.status !== "COMPLETE" && !value.contractId && "contract",
+            value.status !== "COMPLETE" && !value.materialDueDate && "due date",
+          ].filter((item): item is string => Boolean(item)),
+          ...cardDetails(
+            { ...value, boms: boms.filter((bom) => bom.proposalId === value.id) },
+            catalog,
+          ),
           bidType: value.bidType,
           status: value.status,
           version: value.version,
@@ -89,6 +129,20 @@ export async function workspace(user: User): Promise<Workspace> {
           createdAt: value.createdAt.toISOString(),
           updatedAt: value.updatedAt.toISOString(),
         })),
+        categories: catalog.categories
+          .sort((a, b) => a.order - b.order)
+          .map(({ id, name, color, archived }) => ({ id, name, color, archived: !!archived })),
+        agreements: [...(catalog.records.get("agreements")?.values() ?? [])]
+          .map((value) => value as Agreement)
+          .sort((a, b) => a.supplier.localeCompare(b.supplier))
+          .map(({ id, supplier, partNumbers, signedDate, expiresDate, fileRef }) => ({
+            id,
+            supplier,
+            partNumbers,
+            signedDate,
+            expiresDate,
+            fileRef,
+          })),
         boms: boms.map((value) => {
           const items = value.items.map((item) =>
             itemDto(item, value.items, quoteRows, supplierRows),

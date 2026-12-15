@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { Prisma, type User, type Bom } from "@prisma/client";
+import type { Bom, Prisma, User } from "@prisma/client";
 import { z } from "zod";
 import type { ActionResult } from "@/shared/contracts";
 import {
@@ -12,11 +12,19 @@ import {
 } from "@/domain/commercial";
 import { groupRfqDemand, validateHierarchy } from "@/domain/sourcing";
 import { csvDocument } from "@/domain/export";
-import { db } from "./db";
+import type { ActivityType } from "@/tracker/app/domain/types";
 import { AppError, conflict } from "./errors";
 import { dateOnly, itemDto, quoteDto, strings, supplierDto } from "./dto";
+import { audit, currentAccount, manager, notify, serializable, team, type Tx } from "./records";
+import {
+  assertNumberFree,
+  claimOpenBoms,
+  linkAgreement,
+  loadCatalog,
+  logCard,
+  refreshProposal,
+} from "./tracker/cards";
 
-type Tx = Prisma.TransactionClient;
 const text = (max = 200) => z.string().trim().max(max);
 const required = (max = 200) => text(max).min(1, "Complete all required fields.");
 const id = required(100);
@@ -86,6 +94,10 @@ const quoteSchema = z
     freight: decimal,
     otherCharges: decimal,
     evidenceReference: required(2000),
+    // Agreement prices only: the LTA they belong to, or details for a new one.
+    agreementId: id.optional(),
+    agreementSignedDate: date.optional(),
+    agreementCountsTowardGoal: z.boolean().optional(),
   })
   .strict();
 const ownershipSchema = z
@@ -96,54 +108,9 @@ const ownershipSchema = z
     "Choose either a proposal or a BOM.",
   );
 
-function manager(user: User) {
-  if (user.role !== "MANAGER") throw new AppError("Only a manager can perform this action.", 403);
-}
 function ownBom(user: User, bom: Pick<Bom, "assigneeId">) {
   if (user.role !== "MANAGER" && bom.assigneeId !== user.id)
     throw new AppError("Claim this BOM before editing it, or ask a manager to reassign it.", 403);
-}
-async function audit(
-  tx: Tx,
-  user: User,
-  action: string,
-  entityType: string,
-  entityId: string,
-  before?: unknown,
-  after?: unknown,
-  reason = "",
-) {
-  await tx.auditEntry.create({
-    data: {
-      userId: user.id,
-      action,
-      entityType,
-      entityId,
-      reason,
-      ...(before === undefined
-        ? {}
-        : { before: JSON.parse(JSON.stringify(before)) as Prisma.InputJsonValue }),
-      ...(after === undefined
-        ? {}
-        : { after: JSON.parse(JSON.stringify(after)) as Prisma.InputJsonValue }),
-    },
-  });
-}
-async function notify(
-  tx: Tx,
-  recipientIds: (string | null | undefined)[],
-  title: string,
-  message: string,
-  entityId: string,
-) {
-  const recipients = [...new Set(recipientIds.filter((value): value is string => Boolean(value)))];
-  for (const userId of recipients)
-    await tx.notification.create({ data: { userId, title, message, entityId } });
-}
-async function team(tx: Tx) {
-  return (await tx.user.findMany({ where: { active: true }, select: { id: true } })).map(
-    (user) => user.id,
-  );
 }
 async function guardBom(
   tx: Tx,
@@ -173,17 +140,49 @@ async function guardBom(
     });
   return { ...bom, version: expectedVersion + 1 };
 }
-async function refreshProposal(tx: Tx, proposalId: string) {
-  const boms = await tx.bom.findMany({ where: { proposalId }, select: { status: true } });
-  const status =
-    boms.length && boms.every((bom) => bom.status === "COMPLETE")
-      ? "COMPLETE"
-      : boms.some((bom) => bom.status === "IN_REVIEW")
-        ? "IN_REVIEW"
-        : boms.some((bom) => bom.status !== "DRAFT")
-          ? "SOURCING"
-          : "DRAFT";
-  await tx.proposal.update({ where: { id: proposalId }, data: { status } });
+const proposalFields = {
+  number: required(120),
+  name: required(200),
+  customer: required(200),
+  contractId: id,
+  materialDueDate: date,
+  bidType: z.enum(["COMPETITIVE", "SOLE_SOURCE"]),
+  notes: text(10000),
+  category: id,
+  kickoffDate: date.nullable(),
+  partNumber: text(400),
+};
+// A contract that isn't on record yet can be entered along with its proposal.
+const contractFields = {
+  contractId: id.optional(),
+  contract: z
+    .object({ number: required(120), name: required(200) })
+    .strict()
+    .optional(),
+};
+async function resolveContract(
+  tx: Tx,
+  user: User,
+  customer: string,
+  input: { contractId?: string; contract?: { number: string; name: string } },
+) {
+  if (!input.contract) {
+    const contract = await tx.contract.findUnique({ where: { id: input.contractId } });
+    if (!contract || contract.customer !== customer)
+      throw new AppError("The contract and proposal customers must match.");
+    return contract.id;
+  }
+  const contract = await tx.contract.create({ data: { ...input.contract, customer } });
+  await audit(tx, user, "CONTRACT_CREATED", "Contract", contract.id, undefined, {
+    ...input.contract,
+    customer,
+  });
+  return contract.id;
+}
+async function assertCategory(tx: Tx, category: string) {
+  const { categories } = await loadCatalog(tx, ["categories"]);
+  if (!categories.some((value) => value.id === category))
+    throw new AppError("Choose a proposal type.");
 }
 async function bomPricing(tx: Tx, bomId: string) {
   const [items, quotes, suppliers] = await Promise.all([
@@ -228,26 +227,35 @@ async function execute(
   if (action === "createProposal") {
     const input = z
       .object({
-        number: required(120),
-        name: required(200),
-        customer: required(200),
-        contractId: id,
-        materialDueDate: date,
-        bidType: z.enum(["COMPETITIVE", "SOLE_SOURCE"]),
-        notes: text(10000).default(""),
+        ...proposalFields,
+        ...contractFields,
+        notes: proposalFields.notes.default(""),
+        category: id.default("production"),
+        kickoffDate: proposalFields.kickoffDate.default(null),
+        partNumber: proposalFields.partNumber.default(""),
       })
       .strict()
+      .refine(
+        (value) => Boolean(value.contractId) !== Boolean(value.contract),
+        "Choose a contract or enter a new one.",
+      )
       .parse(payload);
-    const contract = await tx.contract.findUnique({ where: { id: input.contractId } });
-    if (!contract || contract.customer !== input.customer)
-      throw new AppError("Choose a contract with the same customer.");
+    const { contract, contractId, kickoffDate, materialDueDate, ...details } = input;
+    await assertNumberFree(tx, input.number);
+    await assertCategory(tx, input.category);
     const proposal = await tx.proposal.create({
       data: {
-        ...input,
-        materialDueDate: asDate(input.materialDueDate),
+        ...details,
+        contractId: await resolveContract(tx, user, input.customer, { contract, contractId }),
+        materialDueDate: asDate(materialDueDate),
+        kickoffDate: asDate(kickoffDate ?? dateOnly(new Date())),
         ownerId: user.role === "ANALYST" ? user.id : null,
       },
     });
+    await logCard(tx, user, proposal.id, [
+      "created",
+      `Proposal created${user.role === "ANALYST" ? ` and assigned to ${user.name}` : ", not assigned yet"}`,
+    ]);
     await audit(tx, user, "PROPOSAL_CREATED", "Proposal", proposal.id, undefined, input);
     await notify(
       tx,
@@ -263,39 +271,61 @@ async function execute(
       .object({
         proposalId: id,
         expectedVersion: version,
-        number: required(120).optional(),
-        name: required(200).optional(),
-        customer: required(200).optional(),
-        contractId: id.optional(),
-        materialDueDate: date.optional(),
-        bidType: z.enum(["COMPETITIVE", "SOLE_SOURCE"]).optional(),
-        notes: text(10000).optional(),
+        ...z.object(proposalFields).partial().shape,
+        ...contractFields,
       })
       .strict()
+      .refine((value) => !(value.contractId && value.contract), "Choose one contract.")
       .parse(payload);
     const proposal = await tx.proposal.findUnique({ where: { id: input.proposalId } });
     if (!proposal) throw new AppError("Proposal not found.", 404);
     if (user.role !== "MANAGER" && proposal.ownerId !== user.id)
       throw new AppError("Only the proposal owner or a manager can edit proposal details.", 403);
-    const contract = await tx.contract.findUnique({
-      where: { id: input.contractId || proposal.contractId },
-    });
-    if (!contract || contract.customer !== (input.customer || proposal.customer))
-      throw new AppError("The contract and proposal customers must match.");
-    const { proposalId, expectedVersion, materialDueDate, ...details } = input;
+    const { proposalId, expectedVersion, materialDueDate, kickoffDate, contract, ...details } =
+      input;
+    const current = input.contractId ?? proposal.contractId ?? undefined;
+    const contractId =
+      contract || current
+        ? await resolveContract(tx, user, input.customer ?? proposal.customer, {
+            contract,
+            contractId: current,
+          })
+        : null;
+    if (input.number && input.number !== proposal.number)
+      await assertNumberFree(tx, input.number, proposal.id);
+    if (input.category && input.category !== proposal.category)
+      await assertCategory(tx, input.category);
     if (
       (
         await tx.proposal.updateMany({
           where: { id: proposalId, version: expectedVersion },
           data: {
             ...details,
+            contractId,
             ...(materialDueDate ? { materialDueDate: asDate(materialDueDate) } : {}),
+            ...(kickoffDate === undefined
+              ? {}
+              : { kickoffDate: kickoffDate ? asDate(kickoffDate) : null }),
             version: { increment: 1 },
           },
         })
       ).count !== 1
     )
       throw conflict();
+    const lines: [ActivityType, string][] = [];
+    const changed = (next: string | null | undefined, was: string | null) =>
+      next !== undefined && next !== was;
+    if (changed(input.number, proposal.number))
+      lines.push(["edited", `B&P number changed from ${proposal.number} to ${input.number}`]);
+    if (changed(materialDueDate, proposal.materialDueDate && dateOnly(proposal.materialDueDate)))
+      lines.push(["dueDate", `Due date changed to ${materialDueDate}`]);
+    if (changed(kickoffDate, proposal.kickoffDate && dateOnly(proposal.kickoffDate)))
+      lines.push(["dates", kickoffDate ? `Kickoff changed to ${kickoffDate}` : "Kickoff removed"]);
+    if (changed(input.partNumber, proposal.partNumber))
+      lines.push(["partNumber", `Part number set to ${input.partNumber || "the BOM’s"}`]);
+    if (changed(input.category, proposal.category))
+      lines.push(["category", "Proposal type changed"]);
+    await logCard(tx, user, proposal.id, ...lines);
     await audit(
       tx,
       user,
@@ -326,7 +356,7 @@ async function execute(
     const bom = await tx.bom.create({
       data: { ...input, assigneeId: proposal.ownerId, lastEditedById: user.id },
     });
-    await refreshProposal(tx, proposal.id);
+    await refreshProposal(tx, user, proposal.id);
     await audit(tx, user, "BOM_CREATED", "Bom", bom.id, undefined, input);
     await notify(
       tx,
@@ -378,7 +408,7 @@ async function execute(
             position: current.reduce((max, item) => Math.max(max, item.position), 0) + 1,
           },
         });
-    await refreshProposal(tx, bom.proposalId);
+    await refreshProposal(tx, user, bom.proposalId);
     await audit(
       tx,
       user,
@@ -458,7 +488,7 @@ async function execute(
         where: { bomId: bom.id, status: { in: ["PENDING", "PASSED"] } },
         data: { status: "STALE" },
       });
-      await refreshProposal(tx, bom.proposalId);
+      await refreshProposal(tx, user, bom.proposalId);
       await audit(
         tx,
         user,
@@ -494,21 +524,11 @@ async function execute(
         ).count !== 1
       )
         throw conflict();
-      // Claim only unassigned children. Reassignment never steals an already-owned teammate BOM.
-      const children = await tx.bom.findMany({
-        where: { proposalId: proposal.id, assigneeId: null },
-        select: { id: true, version: true },
-      });
-      for (const child of children)
-        if (
-          (
-            await tx.bom.updateMany({
-              where: { id: child.id, version: child.version, assigneeId: null },
-              data: { assigneeId, version: { increment: 1 } },
-            })
-          ).count !== 1
-        )
-          throw conflict();
+      const claimedBomIds = await claimOpenBoms(tx, proposal.id, assigneeId);
+      await logCard(tx, user, proposal.id, [
+        "assigned",
+        action === "claimWork" ? `Claimed by ${assignee.name}` : `Assigned to ${assignee.name}`,
+      ]);
       await audit(
         tx,
         user,
@@ -516,7 +536,7 @@ async function execute(
         "Proposal",
         proposal.id,
         { ownerId: proposal.ownerId },
-        { assigneeId, claimedBomIds: children.map((child) => child.id) },
+        { assigneeId, claimedBomIds },
         reason,
       );
       await notify(
@@ -593,7 +613,7 @@ async function execute(
           where: { bomId: bom.id, status: { in: ["PENDING", "PASSED"] } },
           data: { status: "STALE" },
         });
-        await refreshProposal(tx, bom.proposalId);
+        await refreshProposal(tx, user, bom.proposalId);
         await notify(
           tx,
           [bom.assigneeId],
@@ -619,14 +639,26 @@ async function execute(
     };
   }
   if (action === "recordQuote") {
-    const input = quoteSchema.parse(payload);
+    const { agreementId, agreementSignedDate, agreementCountsTowardGoal, ...input } =
+      quoteSchema.parse(payload);
     const commercialError = validateQuoteCommercial(input);
     if (commercialError) throw new AppError(commercialError);
     const supplier = await tx.supplier.findUnique({ where: { id: input.supplierId } });
     if (!supplier) throw new AppError("Supplier not found.", 404);
+    const linkedAgreementId =
+      input.kind === "LTA"
+        ? await linkAgreement(tx, user, {
+            ...input,
+            agreementId,
+            signedDate: agreementSignedDate,
+            countsTowardGoal: agreementCountsTowardGoal,
+            supplier: supplier.name,
+          })
+        : null;
     const quote = await tx.quote.create({
       data: {
         ...input,
+        agreementId: linkedAgreementId,
         validThrough: asDate(input.validThrough),
         tiers: input.tiers as Prisma.InputJsonValue,
         createdById: user.id,
@@ -664,7 +696,7 @@ async function execute(
       ok: true,
       message:
         "Quote recorded. Recommendations refreshed; no BOM sources were changed automatically.",
-      data: { quoteId: quote.id },
+      data: { quoteId: quote.id, ...(linkedAgreementId ? { agreementId: linkedAgreementId } : {}) },
     };
   }
   if (action === "selectSource") {
@@ -709,7 +741,7 @@ async function execute(
       where: { id: item.id },
       data: { selectedQuoteId: quote.id, selectionReason: input.reason },
     });
-    await refreshProposal(tx, bom.proposalId);
+    await refreshProposal(tx, user, bom.proposalId);
     await audit(
       tx,
       user,
@@ -1030,7 +1062,7 @@ async function execute(
     const review = await tx.review.create({
       data: { bomId: bom.id, bomVersion: bom.version, requestedById: user.id },
     });
-    await refreshProposal(tx, bom.proposalId);
+    await refreshProposal(tx, user, bom.proposalId);
     await audit(tx, user, "BOM_REVIEW_REQUESTED", "Review", review.id, undefined, {
       bomId: bom.id,
       bomVersion: bom.version,
@@ -1106,7 +1138,7 @@ async function execute(
       ).count !== 1
     )
       throw conflict();
-    await refreshProposal(tx, bom.proposalId);
+    await refreshProposal(tx, user, bom.proposalId);
     await audit(
       tx,
       user,
@@ -1166,7 +1198,7 @@ async function execute(
       where: { id: review.id },
       data: { bomVersion: input.expectedVersion + 1 },
     });
-    await refreshProposal(tx, bom.proposalId);
+    await refreshProposal(tx, user, bom.proposalId);
     await audit(
       tx,
       user,
@@ -1212,23 +1244,5 @@ export async function performAction(
 ): Promise<ActionResult> {
   if (!user.active || !["ANALYST", "MANAGER"].includes(user.role))
     throw new AppError("An active B&P account is required.", 403);
-  try {
-    return await db.$transaction(
-      async (tx) => {
-        const current = await tx.user.findUnique({ where: { id: user.id } });
-        if (!current?.active || current.role !== user.role)
-          throw new AppError("Your account permissions changed. Sign in again.", 401);
-        return execute(tx, current, action, payload);
-      },
-      {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-        maxWait: 5000,
-        timeout: 20000,
-      },
-    );
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034")
-      throw conflict();
-    throw error;
-  }
+  return serializable(async (tx) => execute(tx, await currentAccount(tx, user), action, payload));
 }

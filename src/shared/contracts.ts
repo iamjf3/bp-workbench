@@ -6,9 +6,19 @@ export type Proposal = {
   number: string;
   name: string;
   customer: string;
-  contractId: string;
+  contractId: string | null;
   ownerId: string | null;
-  materialDueDate: string;
+  /** Null until it is set, for a proposal started on the tracker without a due date. */
+  materialDueDate: string | null;
+  kickoffDate: string | null;
+  completedDate: string | null;
+  category: string;
+  /** Entered by hand, or taken from the top-level parts of its BOMs. */
+  partNumber: string;
+  /** What is still to be filled in before the proposal is fully described. */
+  missing: string[];
+  tier: { code: string; label: string; color: string } | null;
+  latestNote: { text: string; author: string; at: string } | null;
   bidType: string;
   status: "DRAFT" | "SOURCING" | "IN_REVIEW" | "COMPLETE";
   version: number;
@@ -83,6 +93,17 @@ export type Quote = {
   evidenceReference: string;
   receivedAt: string;
   createdById: string;
+  agreementId: string | null;
+};
+export type Category = { id: string; name: string; color: string; archived: boolean };
+/** A long-term agreement, as listed when recording an agreement price. */
+export type AgreementOption = {
+  id: string;
+  supplier: string;
+  partNumbers: string[];
+  signedDate: string;
+  expiresDate: string | null;
+  fileRef: string;
 };
 export type RfqItem = {
   id: string;
@@ -136,6 +157,8 @@ export type Workspace = {
   users: User[];
   contracts: Contract[];
   proposals: Proposal[];
+  categories: Category[];
+  agreements: AgreementOption[];
   boms: Bom[];
   suppliers: Supplier[];
   quotes: Quote[];

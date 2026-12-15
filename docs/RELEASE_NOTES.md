@@ -1,3 +1,40 @@
+# 0.2.0 — unreleased
+
+The proposal tracker is part of the workbench, and both use one record per proposal.
+
+## Included
+
+- The complete tracker: Overview, Action Item Board, Proposal Tracker, LTAs, Analytics,
+  Configuration and About, in the workbench's navigation.
+- The tracker's colors, type, spacing and motion across the whole workbench.
+- One record per proposal. Number, type, owner, dates, part number and status are shared. BOMs
+  fill in the card's counts and part number, and completing or reopening work updates both.
+- Contracts can be created while entering a proposal. Agreement prices create or extend an LTA.
+- Every page has its own address, so reloading and the back button keep your place.
+- Live updates between open browsers, with edits to different fields combined.
+
+## Upgrading
+
+Run `npm ci`, `npm run db:generate` and `npm run db:migrate`. The migration keeps existing
+proposals. Their kickoff date is set to the day they were created, completed ones get the day
+they were last updated, and their type is Production; correct these on the tracker if needed.
+Proposal numbers are no longer unique in the database, because imported history can repeat a
+number for each refresh. The server still refuses a new proposal whose number is in use.
+
+## Verification recorded
+
+Local macOS environment with PostgreSQL 16.13 and made-up records only:
+
+- 13 unit tests, 20 real-PostgreSQL service tests and 12 Chromium browser tests against a
+  production build passed, along with TypeScript, ESLint and formatting checks.
+- The migration was applied to a database that already held proposals.
+- Pages were inspected at 1440, 1024, 768 and 375 pixels wide, an analytics PDF was
+  exported, and CSV and Excel files were imported.
+
+`npm audit` reports 11 advisories (1 critical, 3 high, 7 moderate). All of them apply to
+dependencies already in 0.1.0, and the CI audit step fails until they are resolved. Not
+checked: other browsers, load with large teams, an independent security test.
+
 # 0.1.0 — October 27, 2026
 
 Initial, neutral-branded MIT source release for engineering evaluation. This is

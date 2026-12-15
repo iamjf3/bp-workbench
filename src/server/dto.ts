@@ -39,6 +39,7 @@ export function quoteDto(value: DbQuote): Quote {
     evidenceReference: value.evidenceReference,
     receivedAt: value.receivedAt.toISOString(),
     createdById: value.createdById,
+    agreementId: value.agreementId,
   };
 }
 export function itemDto(

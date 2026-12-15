@@ -155,15 +155,22 @@ function ContractDialog({ act, onClose }: Props) {
   );
 }
 
+const NEW = "new";
+
 function ProposalDialog({ data, dialog, act, onClose }: Props) {
   const proposal = data.proposals.find((row) => row.id === dialog.proposalId);
-  const [contractId, setContractId] = useState(proposal?.contractId || data.contracts[0]?.id || "");
+  const [contractId, setContractId] = useState(
+    proposal?.contractId || (proposal ? "" : data.contracts[0]?.id) || NEW,
+  );
   const { busy, error, save } = useSave(act, onClose);
   const contract = data.contracts.find((row) => row.id === contractId);
+  const categories = data.categories.filter(
+    (row) => !row.archived || row.id === proposal?.category,
+  );
   return (
     <Dialog
       title={proposal ? "Edit proposal information" : "Create a proposal"}
-      description="Capture the requirement. BOM configurations and ownership are added next."
+      description="Entered once. The proposal, its tracker card and its BOMs all use these details."
       onClose={onClose}
       busy={busy}
       wide
@@ -176,13 +183,25 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
         onSubmit={(event) => {
           event.preventDefault();
           const input = values(event.currentTarget);
+          const partNumber = inputText(input.partNumber);
           void save(proposal ? "updateProposal" : "createProposal", {
             ...(proposal ? { proposalId: proposal.id, expectedVersion: proposal.version } : {}),
             number: inputText(input.number),
             name: inputText(input.name),
-            contractId,
-            customer: contract?.customer || "",
+            ...(contract
+              ? { contractId }
+              : {
+                  contract: {
+                    number: inputText(input.contractNumber),
+                    name: inputText(input.contractName),
+                  },
+                }),
+            customer: contract?.customer ?? inputText(input.customer),
             materialDueDate: inputText(input.materialDueDate),
+            kickoffDate: inputText(input.kickoffDate) || null,
+            category: input.category,
+            // Left alone, the part number keeps following the BOMs.
+            ...(partNumber === (proposal?.partNumber ?? "") ? {} : { partNumber }),
             bidType: input.bidType,
             notes: inputText(input.notes),
           });
@@ -216,30 +235,59 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
                 value={contractId}
                 onChange={(event) => setContractId(event.target.value)}
               >
-                <option value="" disabled>
-                  Select a contract
-                </option>
                 {data.contracts.map((row) => (
                   <option key={row.id} value={row.id}>
                     {row.number} · {row.name}
                   </option>
                 ))}
+                <option value={NEW}>New contract…</option>
               </select>
             </Field>
-            <Field label="Customer">
-              <input
-                value={contract?.customer || ""}
-                readOnly
-                placeholder="From selected contract"
-              />
-            </Field>
-            <Field label="Material quote due">
-              <input
-                type="date"
-                name="materialDueDate"
-                defaultValue={proposal?.materialDueDate.slice(0, 10)}
+            {contract ? (
+              <Field label="Customer" key="from-contract">
+                <input value={contract.customer} readOnly />
+              </Field>
+            ) : (
+              <>
+                <Field label="Customer" key="new-contract">
+                  <input
+                    name="customer"
+                    defaultValue={proposal?.customer}
+                    maxLength={200}
+                    required
+                    placeholder="Customer name"
+                  />
+                </Field>
+                <Field label="New contract number">
+                  <input
+                    name="contractNumber"
+                    maxLength={80}
+                    required
+                    placeholder="Contract reference"
+                  />
+                </Field>
+                <Field label="New contract name">
+                  <input
+                    name="contractName"
+                    maxLength={200}
+                    required
+                    placeholder="Descriptive contract name"
+                  />
+                </Field>
+              </>
+            )}
+            <Field label="Proposal type">
+              <select
+                name="category"
                 required
-              />
+                defaultValue={proposal?.category ?? categories[0]?.id}
+              >
+                {categories.map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {row.name}
+                  </option>
+                ))}
+              </select>
             </Field>
             <Field label="Bid type">
               <select name="bidType" defaultValue={proposal?.bidType || "COMPETITIVE"}>
@@ -247,15 +295,32 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
                 <option value="SOLE_SOURCE">Sole source</option>
               </select>
             </Field>
+            <Field label="Kickoff" optional>
+              <input
+                type="date"
+                name="kickoffDate"
+                defaultValue={proposal ? (proposal.kickoffDate ?? "") : isoDay()}
+              />
+            </Field>
+            <Field label="Material quote due">
+              <input
+                type="date"
+                name="materialDueDate"
+                defaultValue={proposal?.materialDueDate ?? ""}
+                required
+              />
+            </Field>
           </div>
-          {!data.contracts.length ? (
-            <div className="notice warning">
-              Create a contract first from the Proposals page, then return to create this proposal.
-            </div>
-          ) : null}
         </div>
         <div className="form-section optional-section">
           <span className="section-kicker">02 / SUPPORTING CONTEXT</span>
+          <Field
+            label="Part number"
+            optional
+            hint="Leave this blank to use the top-level part of the BOMs."
+          >
+            <input name="partNumber" defaultValue={proposal?.partNumber} maxLength={400} />
+          </Field>
           <Field label="Proposal notes" optional>
             <textarea
               name="notes"
@@ -276,7 +341,9 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
   );
 }
 
-function BomDialog({ dialog, act, onClose }: Props) {
+function BomDialog({ data, dialog, act, onClose }: Props) {
+  const proposal = data.proposals.find((row) => row.id === dialog.proposalId);
+  const others = data.boms.filter((row) => row.proposalId === dialog.proposalId).length;
   const { busy, error, save } = useSave(act, onClose);
   return (
     <Dialog
@@ -308,6 +375,7 @@ function BomDialog({ dialog, act, onClose }: Props) {
               required
               maxLength={80}
               autoFocus
+              defaultValue={proposal ? `${proposal.number}-BOM${others + 1}` : undefined}
               placeholder="Unique BOM reference"
             />
           </Field>
@@ -348,6 +416,12 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
   const [sourceType, setSourceType] = useState(item?.sourceType || "BUY");
   const { busy, error, save } = useSave(act, onClose);
   if (!bom) return null;
+  // The first line of a BOM is usually the part the proposal is for.
+  const proposal = data.proposals.find((row) => row.id === bom.proposalId);
+  const mainPart =
+    item || bom.items.length || /[,;\n]/.test(proposal?.partNumber ?? "")
+      ? undefined
+      : proposal?.partNumber.slice(0, 120);
   return (
     <Dialog
       title={item ? `Edit ${item.partNumber}` : "Add a BOM line item"}
@@ -387,7 +461,7 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
             <Field label="Part number">
               <input
                 name="partNumber"
-                defaultValue={item?.partNumber}
+                defaultValue={item?.partNumber ?? mainPart}
                 maxLength={120}
                 required
                 autoFocus
@@ -569,6 +643,16 @@ function AssignDialog({ data, dialog, act, onClose }: Props) {
 function QuoteDialog({ data, dialog, act, onClose }: Props) {
   const item = data.boms.flatMap((bom) => bom.items).find((row) => row.id === dialog.itemId);
   const [kind, setKind] = useState<Quote["kind"]>("QUOTE");
+  const [supplierId, setSupplierId] = useState("");
+  const [agreementId, setAgreementId] = useState("");
+  const supplier = data.suppliers
+    .find((row) => row.id === supplierId)
+    ?.name.trim()
+    .toLowerCase();
+  const agreements = data.agreements.filter(
+    (row) => row.supplier.trim().toLowerCase() === supplier,
+  );
+  const agreement = kind === "LTA" ? agreements.find((row) => row.id === agreementId) : undefined;
   const [tiers, setTiers] = useState<PriceTier[]>([{ min: "1", max: null, unitPrice: "" }]);
   const { busy, error, save } = useSave(act, onClose);
   function updateTier(index: number, key: keyof PriceTier, value: string) {
@@ -595,7 +679,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
           event.preventDefault();
           const input = values(event.currentTarget);
           void save("recordQuote", {
-            supplierId: input.supplierId,
+            supplierId,
             partNumber: inputText(input.partNumber),
             revision: inputText(input.revision).toUpperCase(),
             qualityClauses: qualityLines(input.qualityClauses),
@@ -604,6 +688,14 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
             currency: inputText(input.currency).toUpperCase(),
             leadTimeDays: Number(input.leadTimeDays),
             kind,
+            ...(agreement
+              ? { agreementId: agreement.id }
+              : kind === "LTA"
+                ? {
+                    agreementSignedDate: inputText(input.agreementSignedDate),
+                    agreementCountsTowardGoal: input.agreementCountsTowardGoal === "on",
+                  }
+                : {}),
             moq: inputText(input.moq),
             tiers,
             nre: inputText(input.nre) || "0",
@@ -619,7 +711,15 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
           <span className="section-kicker">01 / IDENTITY &amp; COMMERCIAL TERMS</span>
           <div className="form-grid three-col">
             <Field label="Supplier">
-              <select name="supplierId" required autoFocus defaultValue="">
+              <select
+                required
+                autoFocus
+                value={supplierId}
+                onChange={(event) => {
+                  setSupplierId(event.target.value);
+                  setAgreementId("");
+                }}
+              >
                 <option value="" disabled>
                   Select supplier
                 </option>
@@ -688,7 +788,11 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
               <input
                 type="date"
                 name="validThrough"
-                defaultValue={kind === "HISTORICAL" ? isoDay() : undefined}
+                // An existing LTA already says when it ends.
+                key={`${kind}-${agreement?.id}`}
+                defaultValue={
+                  kind === "HISTORICAL" ? isoDay() : (agreement?.expiresDate ?? undefined)
+                }
                 required
               />
             </Field>
@@ -699,6 +803,8 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
               >
                 <input
                   name="evidenceReference"
+                  key={agreement?.id}
+                  defaultValue={agreement?.fileRef.slice(0, 1000)}
                   maxLength={1000}
                   required
                   placeholder="Document / email reference"
@@ -706,6 +812,48 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
               </Field>
             </div>
           </div>
+          {kind === "LTA" ? (
+            <div className="form-grid three-col">
+              <Field
+                label="LTA"
+                hint={
+                  agreement
+                    ? "This part is added to the LTA if it isn’t on it yet."
+                    : "The LTA is added to the tracker, so you don’t enter it again there."
+                }
+              >
+                <select
+                  value={agreement?.id ?? ""}
+                  onChange={(event) => setAgreementId(event.target.value)}
+                >
+                  <option value="">New LTA from this price</option>
+                  {agreements.map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.partNumbers[0] ?? "No parts yet"}
+                      {row.partNumbers.length > 1 ? ` + ${row.partNumbers.length - 1} more` : ""}
+                      {` · signed ${formatDate(row.signedDate)}`}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {agreement ? null : (
+                <>
+                  <Field label="LTA signed">
+                    <input
+                      type="date"
+                      name="agreementSignedDate"
+                      defaultValue={isoDay()}
+                      required
+                    />
+                  </Field>
+                  <label className="checkbox-field">
+                    <input type="checkbox" name="agreementCountsTowardGoal" defaultChecked />
+                    <span>Counts toward the team’s LTA goal</span>
+                  </label>
+                </>
+              )}
+            </div>
+          ) : null}
           {!data.suppliers.length ? (
             <div className="notice warning">Add a supplier before recording pricing evidence.</div>
           ) : null}

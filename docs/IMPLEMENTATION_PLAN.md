@@ -34,6 +34,15 @@ Attachments must remain disabled until an approved private-storage and malware
 scanning path is configured and verified. Manual evidence references are available
 without claiming that a supplier confirmed an analyst-entered quote.
 
+## Second release: the tracker, on one shared record
+
+The proposal tracker runs inside the workbench on the same `Proposal` row. Shared fields are
+columns; details only the tracker uses (notes, tags, scores, rounds) are in the row's `tracker`
+column, and team-wide tracker records are in `TrackerRecord`. Values a BOM already states are
+derived, never stored twice. `src/server/tracker/ops.ts` applies workbench roles, ownership,
+validation and audit to every tracker change. Browsers send only the fields that changed and
+check for news every few seconds; there is no separate sync service.
+
 ## Proposed architecture
 
 Next.js/React/strict TypeScript with a server-side application layer, Prisma and

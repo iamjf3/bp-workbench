@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import type { ActionResult, Workspace, Bom, Proposal } from "@/shared/contracts";
+import type { ActionResult, Workspace } from "@/shared/contracts";
+import { refreshTracker, TrackerWorkspace } from "@/tracker/tracker-workspace";
 import {
   Dashboard,
   InboxPage,
@@ -15,34 +16,92 @@ import {
   TeamPage,
 } from "./workspace-pages";
 import { WorkspaceDialogs, type DialogState } from "./workspace-dialogs";
-import { Badge, Icon } from "./ui";
+import { go, NAVIGATION, useLocation, type NavItem, type View } from "./navigation";
+import { Icon } from "./ui";
 
-export type View = "dashboard" | "proposals" | "rfqs" | "quotes" | "suppliers" | "inbox" | "team";
 export type Act = (action: string, payload: Record<string, unknown>) => Promise<ActionResult>;
 export type PageProps = {
   data: Workspace;
   act: Act;
   open: (dialog: DialogState) => void;
   openProposal: (id: string, bomId?: string) => void;
+  /** Opens the proposal's card in the tracker. */
+  openCard: (id: string) => void;
 };
 
-const navigation: { id: View; label: string; icon: string; tone?: string }[] = [
-  { id: "dashboard", label: "Dashboard", icon: "grid" },
-  { id: "proposals", label: "Proposals & BOMs", icon: "layers", tone: "blue" },
-  { id: "rfqs", label: "RFQ by parts", icon: "send", tone: "teal" },
-  { id: "quotes", label: "Quotes & agreements", icon: "quote", tone: "teal" },
-  { id: "suppliers", label: "Suppliers", icon: "supplier" },
-  { id: "inbox", label: "Inbox", icon: "inbox" },
-  { id: "team", label: "Team overview", icon: "chart" },
-];
+/** The page list, with a marker that slides to the current page. */
+function Navigation({
+  view,
+  manager,
+  unread,
+  onSelect,
+}: {
+  view: View;
+  manager: boolean;
+  unread: number;
+  onSelect: (view: View) => void;
+}) {
+  const nav = useRef<HTMLElement>(null);
+  const [marker, setMarker] = useState<{ top: number; height: number } | null>(null);
+  const [animate, setAnimate] = useState(false);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const active = nav.current?.querySelector<HTMLElement>(".nav-item.active");
+      setMarker(active ? { top: active.offsetTop, height: active.offsetHeight } : null);
+    };
+    measure();
+    // Item heights change when fonts load and between screen sizes.
+    const observer = new ResizeObserver(measure);
+    if (nav.current) observer.observe(nav.current);
+    return () => observer.disconnect();
+  }, [view, manager]);
+  const item = ({ id, label, icon }: NavItem) => (
+    <button
+      key={id}
+      type="button"
+      className={`nav-item${view === id ? " active" : ""}`}
+      aria-current={view === id ? "page" : undefined}
+      onClick={() => {
+        setAnimate(true);
+        onSelect(id);
+      }}
+    >
+      <Icon name={icon} />
+      <span>{label}</span>
+      {id === "inbox" && unread ? (
+        <span className="unread-count" aria-label={`${unread} unread messages`}>
+          {unread > 99 ? "99+" : unread}
+        </span>
+      ) : null}
+    </button>
+  );
+  return (
+    <nav ref={nav}>
+      <span
+        className={`nav-indicator${animate ? "" : " no-anim"}`}
+        aria-hidden="true"
+        style={
+          marker
+            ? { transform: `translateY(${marker.top}px)`, height: marker.height }
+            : { display: "none" }
+        }
+      />
+      {NAVIGATION.map((section) => [
+        <div className="sidebar-caption" key={section.title}>
+          {section.title}
+        </div>,
+        ...section.items.filter((entry) => manager || !entry.managerOnly).map(item),
+      ])}
+    </nav>
+  );
+}
 
 export function Workbench() {
   const router = useRouter();
   const [data, setData] = useState<Workspace | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [view, setView] = useState<View>("dashboard");
-  const [proposalId, setProposalId] = useState<string | null>(null);
-  const [bomId, setBomId] = useState<string | null>(null);
+  const { view, proposalId, bomId, trackerPage } = useLocation();
+  const [card, setCard] = useState<{ id: string } | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [message, setMessage] = useState("");
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -102,6 +161,7 @@ export function Workbench() {
         "Your change was saved, but the updated workspace could not be loaded. Refresh before retrying.",
       );
     }
+    if (trackerPage) void refreshTracker();
     setMessage(result.message);
     return result;
   };
@@ -115,19 +175,33 @@ export function Workbench() {
       setRefreshing(false);
     }
   }
-  function navigate(next: View) {
-    setView(next);
-    setProposalId(null);
-    setBomId(null);
-    setMessage("");
-    setMobileMenu(false);
-  }
-  function openProposal(id: string, selectedBom?: string) {
-    setProposalId(id);
-    setBomId(selectedBom || null);
-    setView("proposals");
+  const signedOut = useCallback(() => router.replace("/login"), [router]);
+  // The tracker saves on its own; the rest of the workspace then catches up.
+  const follow = useCallback(() => void reload().catch(() => undefined), [reload]);
+  const openProposal = useCallback((id: string, selectedBom?: string) => {
+    go("proposals", id, ...(selectedBom ? [selectedBom] : []));
     setMobileMenu(false);
     window.scrollTo({ top: 0, behavior: "instant" });
+  }, []);
+  const editProposal = useCallback(
+    (id: string) => setDialog({ type: "proposal", proposalId: id }),
+    [],
+  );
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(""), 6000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+  function navigate(next: View) {
+    go(next);
+    setCard(null);
+    setMessage("");
+    setMobileMenu(false);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+  function openCard(id: string) {
+    setCard({ id });
+    go("tracker");
   }
   async function logout() {
     try {
@@ -163,19 +237,34 @@ export function Workbench() {
         )}
       </main>
     );
-  const props: PageProps = { data, act, open: setDialog, openProposal };
-  const proposal: Proposal | undefined = data.proposals.find((row) => row.id === proposalId);
-  const bom: Bom | undefined = data.boms.find((row) => row.id === bomId);
+  const props: PageProps = { data, act, open: setDialog, openProposal, openCard };
+  const proposal = data.proposals.find((row) => row.id === proposalId);
+  const bom = data.boms.find((row) => row.id === bomId);
   const unread = data.notifications.filter((row) => !row.read).length;
-  const activeTitle = proposal
-    ? proposal.name
-    : navigation.find((row) => row.id === view)?.label || "Workspace";
+  const manager = data.user.role === "MANAGER";
   return (
     <div className="app-shell">
-      <a className="skip-link" href="#main-content">
+      <a
+        className="skip-link"
+        href="#main-content"
+        onClick={(event) => {
+          // The address after # names the page, so move the focus without changing it.
+          event.preventDefault();
+          document.getElementById("main-content")?.focus();
+        }}
+      >
         Skip to content
       </a>
-      <aside className={`sidebar${mobileMenu ? " is-open" : ""}`} aria-label="Workspace navigation">
+      <header className="topbar">
+        <button
+          className="icon-button menu-button"
+          type="button"
+          aria-label={mobileMenu ? "Close navigation" : "Open navigation"}
+          aria-expanded={mobileMenu}
+          onClick={() => setMobileMenu((value) => !value)}
+        >
+          <Icon name={mobileMenu ? "close" : "menu"} />
+        </button>
         <Link
           className="brand"
           href="/"
@@ -186,45 +275,30 @@ export function Workbench() {
           }}
         >
           <span className="brand-mark">
-            <Icon name="layers" size={25} />
+            <Icon name="layers" size={22} />
           </span>
           <span>
-            Proposal
-            <br />
-            <strong>Workbench</strong>
+            Proposal <strong>Workbench</strong>
           </span>
         </Link>
-        <div className="sidebar-caption">YOUR WORKSPACE</div>
-        <nav>
-          {navigation
-            .filter((item) => item.id !== "team" || data.user.role === "MANAGER")
-            .map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`nav-item${view === item.id ? " active" : ""} ${item.tone || ""}`}
-                aria-current={view === item.id ? "page" : undefined}
-                onClick={() => navigate(item.id)}
-              >
-                <Icon name={item.icon} />
-                <span>{item.label}</span>
-                {item.id === "inbox" && unread ? (
-                  <span className="unread-count" aria-label={`${unread} unread messages`}>
-                    {unread > 99 ? "99+" : unread}
-                  </span>
-                ) : null}
-              </button>
-            ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="local-boundary">
-            <Icon name="shield" size={17} />
-            <span>
-              Shared team workspace
-              <br />
-              <small>No external sending enabled</small>
-            </span>
-          </div>
+        <div className="topbar-actions">
+          <button
+            className="button secondary compact"
+            onClick={() => void refresh()}
+            disabled={refreshing}
+            type="button"
+          >
+            {refreshing ? "Refreshing…" : "Refresh"}
+          </button>
+          <button
+            className="topbar-inbox icon-button"
+            type="button"
+            aria-label={`Open inbox, ${unread} unread messages`}
+            onClick={() => navigate("inbox")}
+          >
+            <Icon name="inbox" />
+            {unread ? <span className="notification-dot" /> : null}
+          </button>
           <div className="user-summary">
             <span className="avatar">
               {data.user.name
@@ -235,7 +309,7 @@ export function Workbench() {
             </span>
             <span>
               <strong>{data.user.name}</strong>
-              <small>{data.user.role === "MANAGER" ? "B&P Manager" : "B&P Analyst"}</small>
+              <small>{manager ? "B&P Manager" : "B&P Analyst"}</small>
             </span>
             <button
               className="icon-button"
@@ -247,69 +321,58 @@ export function Workbench() {
             </button>
           </div>
         </div>
+      </header>
+      <aside className={`sidebar${mobileMenu ? " is-open" : ""}`} aria-label="Workspace navigation">
+        <Navigation view={view} manager={manager} unread={unread} onSelect={navigate} />
+        <div className="sidebar-bottom">
+          <div className="local-boundary">
+            <Icon name="shield" size={17} />
+            <span>
+              Shared team workspace
+              <br />
+              <small>No external sending enabled</small>
+            </span>
+          </div>
+        </div>
       </aside>
       {mobileMenu ? (
         <button
           type="button"
           className="sidebar-scrim"
           onClick={() => setMobileMenu(false)}
-          aria-label="Close navigation"
+          aria-label="Close navigation menu"
         />
       ) : null}
-      <div className="main-shell">
-        <header className="topbar">
+      {message ? (
+        <div className="save-message" role="status">
+          <Icon name="check" size={18} />
+          {message}
           <button
-            className="icon-button menu-button"
+            className="icon-button"
             type="button"
-            aria-label="Open navigation"
-            aria-expanded={mobileMenu}
-            onClick={() => setMobileMenu((value) => !value)}
+            aria-label="Dismiss notification"
+            onClick={() => setMessage("")}
           >
-            <Icon name="menu" />
+            <Icon name="close" size={16} />
           </button>
-          <div className="topbar-context">
-            <span>BIDS &amp; PROPOSALS</span>
-            <strong>{activeTitle}</strong>
-          </div>
-          <div className="topbar-actions">
-            <Badge tone="teal">Shared workspace</Badge>
-            <button
-              className="button secondary compact"
-              onClick={() => void refresh()}
-              disabled={refreshing}
-              type="button"
-            >
-              {refreshing ? "Refreshing…" : "Refresh"}
-            </button>
-            <button
-              className="topbar-inbox icon-button"
-              type="button"
-              aria-label={`Open inbox, ${unread} unread messages`}
-              onClick={() => navigate("inbox")}
-            >
-              <Icon name="inbox" />
-              {unread ? <span className="notification-dot" /> : null}
-            </button>
-          </div>
-        </header>
+        </div>
+      ) : null}
+      {trackerPage ? (
+        <main id="main-content" className="main-content is-tracker" tabIndex={-1}>
+          <TrackerWorkspace
+            data={data}
+            openProposal={openProposal}
+            editProposal={editProposal}
+            card={card}
+            onChanged={follow}
+            onSignedOut={signedOut}
+          />
+        </main>
+      ) : (
         <main id="main-content" className={`main-content view-${view}`} tabIndex={-1}>
           {loadError ? (
             <div className="notice error" role="alert">
               {loadError}
-            </div>
-          ) : null}
-          {message ? (
-            <div className="save-message" role="status">
-              <Icon name="check" size={18} />
-              {message}
-              <button
-                className="icon-button"
-                type="button"
-                aria-label="Dismiss notification"
-                onClick={() => setMessage("")}
-              >
-                <Icon name="close" size={16} />
-              </button>
             </div>
           ) : null}
           {view === "dashboard" ? <Dashboard {...props} /> : null}
@@ -319,11 +382,8 @@ export function Workbench() {
                 {...props}
                 proposal={proposal}
                 selectedBom={bom}
-                onSelectBom={setBomId}
-                onBack={() => {
-                  setProposalId(null);
-                  setBomId(null);
-                }}
+                onSelectBom={(id) => go("proposals", proposal.id, id)}
+                onBack={() => go("proposals")}
               />
             ) : (
               <ProposalList {...props} />
@@ -333,13 +393,13 @@ export function Workbench() {
           {view === "quotes" ? <QuotesPage {...props} /> : null}
           {view === "suppliers" ? <SuppliersPage {...props} /> : null}
           {view === "inbox" ? <InboxPage {...props} /> : null}
-          {view === "team" && data.user.role === "MANAGER" ? <TeamPage {...props} /> : null}
+          {view === "team" && manager ? <TeamPage {...props} /> : null}
           <footer className="workspace-footer">
             <span>Proposal Workbench</span>
             <span>Clear ownership. Shared sourcing. Traceable decisions.</span>
           </footer>
         </main>
-      </div>
+      )}
       {dialog ? (
         <WorkspaceDialogs data={data} dialog={dialog} act={act} onClose={() => setDialog(null)} />
       ) : null}

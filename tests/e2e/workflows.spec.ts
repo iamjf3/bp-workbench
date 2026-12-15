@@ -256,8 +256,10 @@ test("real users can intake, structure, source, export and independently complet
     managerPage.getByRole("heading", { name: "Team workload & completion" }),
   ).toBeVisible();
   await managerPage.screenshot({ path: "test-results/manager-team.png", fullPage: true });
+  // Every page has its own address, so reloading stays on the proposal.
   await page.reload();
-  await expect(page.getByRole("heading", { name: /Good to see you/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: proposalName, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /in the tracker\. / })).toBeVisible();
   await openWork(page);
   await navigate(page, "Proposals & BOMs");
   await expect(page.getByRole("button", { name: "My BOMs", exact: true })).toHaveAttribute(
@@ -285,4 +287,92 @@ test("mobile navigation, forms and message reading fit a narrow viewport", async
   await navigate(page, "Inbox");
   await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
   await page.screenshot({ path: "test-results/mobile-inbox.png", fullPage: true });
+});
+
+test("a proposal is entered once and stays the same in the workbench and the tracker", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const browserErrors: string[] = [];
+  page.on("pageerror", (error) => browserErrors.push(error.message));
+  const number = `${tag}-ONCE`;
+  await signIn(page, analystEmail);
+  await page.getByRole("button", { name: "New proposal", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Proposal number", { exact: true }).fill(number);
+  await dialog.getByLabel("Proposal name", { exact: true }).fill("Entered once");
+  await dialog.getByLabel("Contract", { exact: true }).selectOption("new");
+  await dialog.getByLabel("Customer", { exact: true }).fill("Fictional test customer");
+  await dialog.getByLabel("New contract number", { exact: true }).fill(`${tag}-C2`);
+  await dialog.getByLabel("New contract name", { exact: true }).fill("Synthetic contract");
+  await dialog.getByLabel("Proposal type", { exact: true }).selectOption({ label: "Repairs" });
+  await dialog.getByLabel("Material quote due", { exact: true }).fill("2099-11-01");
+  await dialog.getByLabel("Part number", { exact: true }).fill("PN-ONCE");
+  await dialog.getByRole("button", { name: "Create proposal", exact: true }).click();
+  await saved(page);
+
+  await navigate(page, "Proposals & BOMs");
+  await page.getByRole("button", { name: `Open ${number} in the tracker.` }).click();
+  const drawer = page.getByRole("dialog").filter({ hasText: number });
+  await expect(drawer.getByText("Entered once")).toBeVisible();
+  await expect(drawer.getByLabel("Part number")).toHaveValue("PN-ONCE");
+  await expect(drawer.getByLabel("Due date")).toHaveValue("2099-11-01");
+  await drawer.getByLabel("Due date").fill("2099-11-15");
+  await drawer.getByLabel("Due date").blur();
+  await expect
+    .poll(async () =>
+      (await db.proposal.findFirstOrThrow({ where: { number } })).materialDueDate?.toISOString(),
+    )
+    .toBe("2099-11-15T00:00:00.000Z");
+  await drawer.getByRole("button", { name: "Open BOM work" }).click();
+  await expect(page.getByRole("heading", { name: "Entered once", exact: true })).toBeVisible();
+  await expect(page.getByText("Nov 15, 2099")).toBeVisible();
+
+  // A manager's change reaches the open tracker without reloading.
+  await page.getByRole("button", { name: "Open in tracker", exact: true }).click();
+  await expect(drawer.getByLabel("Due date")).toHaveValue("2099-11-15");
+  const managerContext = await browser.newContext();
+  const managerPage = await managerContext.newPage();
+  await signIn(managerPage, managerEmail);
+  await navigate(managerPage, "Proposals & BOMs");
+  await managerPage.getByRole("button", { name: "All proposals", exact: true }).click();
+  await managerPage.getByRole("button", { name: `${number} Entered once` }).click();
+  await managerPage.getByRole("button", { name: "Edit details", exact: true }).click();
+  await managerPage.getByLabel("Material quote due", { exact: true }).fill("2099-12-24");
+  await managerPage.getByRole("button", { name: "Save proposal", exact: true }).click();
+  await saved(managerPage);
+  await expect(drawer.getByLabel("Due date")).toHaveValue("2099-12-24", { timeout: 15_000 });
+  expect(browserErrors).toEqual([]);
+  await managerContext.close();
+});
+
+test("every tracker page opens without errors or sideways scrolling", async ({ page }) => {
+  test.setTimeout(120_000);
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") problems.push(message.text());
+  });
+  await signIn(page, managerEmail);
+  for (const width of [1440, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [name, heading] of [
+      ["Overview", "Overview"],
+      ["Action Item Board", "Action Item Board"],
+      ["Proposal Tracker", "Proposal Tracker"],
+      ["LTAs", "Long-term agreements"],
+      ["Analytics", "Analytics"],
+      ["Configuration", "Configuration"],
+      ["About", "About"],
+    ] as const) {
+      await navigate(page, name);
+      await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+      const extra = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      );
+      if (extra > 0) problems.push(`${name} is ${extra}px too wide at ${width}px`);
+    }
+  }
+  expect(problems).toEqual([]);
 });

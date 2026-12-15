@@ -18,11 +18,11 @@ export function sameOrigin(request: Request) {
   if (site && !["same-origin", "none"].includes(site))
     throw new AppError("Cross-site requests are not allowed.", 403);
 }
-export async function jsonBody(request: Request) {
+export async function jsonBody(request: Request, limitKb = 64) {
   if (!request.headers.get("content-type")?.startsWith("application/json"))
     throw new AppError("Send a JSON request.", 415);
-  if (Number(request.headers.get("content-length") || 0) > 64 * 1024)
-    throw new AppError("Request exceeds 64 KB.", 413);
+  const tooLarge = () => new AppError(`Request exceeds ${limitKb} KB.`, 413);
+  if (Number(request.headers.get("content-length") || 0) > limitKb * 1024) throw tooLarge();
   const reader = request.body?.getReader();
   if (!reader) throw new AppError("Request body is required.");
   let bytes = 0;
@@ -31,9 +31,9 @@ export async function jsonBody(request: Request) {
     const { value, done } = await reader.read();
     if (done) break;
     bytes += value.byteLength;
-    if (bytes > 64 * 1024) {
+    if (bytes > limitKb * 1024) {
       await reader.cancel();
-      throw new AppError("Request exceeds 64 KB.", 413);
+      throw tooLarge();
     }
     chunks.push(value);
   }

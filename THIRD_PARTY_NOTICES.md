@@ -10,25 +10,37 @@ These license declarations were checked against the locally available package
 metadata for the exact pinned versions. Each package's distributed license text
 and notices remain authoritative.
 
-| Package              | Version | Declared license |
-| -------------------- | ------- | ---------------- |
-| `@prisma/client`     | 6.19.3  | Apache-2.0       |
-| `next`               | 15.5.28 | MIT              |
-| `react`              | 19.2.3  | MIT              |
-| `react-dom`          | 19.2.3  | MIT              |
-| `zod`                | 4.6.7   | MIT              |
-| `@eslint/eslintrc`   | 3.3.1   | MIT              |
-| `@playwright/test`   | 1.61.1  | Apache-2.0       |
-| `@types/node`        | 24.10.1 | MIT              |
-| `@types/react`       | 19.2.7  | MIT              |
-| `@types/react-dom`   | 19.2.3  | MIT              |
-| `eslint`             | 9.39.1  | MIT              |
-| `eslint-config-next` | 15.5.28 | MIT              |
-| `prisma`             | 6.19.3  | Apache-2.0       |
-| `prettier`           | 3.8.1   | MIT              |
-| `tsx`                | 4.21.0  | MIT              |
-| `typescript`         | 5.9.3   | Apache-2.0       |
-| `vitest`             | 4.1.12  | MIT              |
+| Package                             | Version | Declared license |
+| ----------------------------------- | ------- | ---------------- |
+| `@prisma/client`                    | 6.19.3  | Apache-2.0       |
+| `next`                              | 15.5.28 | MIT              |
+| `react`                             | 19.2.3  | MIT              |
+| `react-dom`                         | 19.2.3  | MIT              |
+| `zod`                               | 4.6.7   | MIT              |
+| `@fontsource-variable/inter`        | 5.3.0   | OFL-1.1          |
+| `@fontsource/barlow-semi-condensed` | 5.3.0   | OFL-1.1          |
+| `@fontsource/ibm-plex-mono`         | 5.3.0   | OFL-1.1          |
+| `html-to-image`                     | 1.11.13 | MIT              |
+| `jspdf`                             | 4.2.1   | MIT              |
+| `read-excel-file`                   | 9.3.20  | MIT              |
+| `postcss-selector-parser`           | 7.2.1   | MIT              |
+| `@eslint/eslintrc`                  | 3.3.1   | MIT              |
+| `@playwright/test`                  | 1.61.1  | Apache-2.0       |
+| `@types/node`                       | 24.10.1 | MIT              |
+| `@types/react`                      | 19.2.7  | MIT              |
+| `@types/react-dom`                  | 19.2.3  | MIT              |
+| `eslint`                            | 9.39.1  | MIT              |
+| `eslint-config-next`                | 15.5.28 | MIT              |
+| `prisma`                            | 6.19.3  | Apache-2.0       |
+| `prettier`                          | 3.8.1   | MIT              |
+| `tsx`                               | 4.21.0  | MIT              |
+| `typescript`                        | 5.9.3   | Apache-2.0       |
+| `vitest`                            | 4.1.12  | MIT              |
+
+## Included source
+
+`src/tracker/app` is copied from the B&P Proposal Tracker, also under the MIT license,
+Copyright (c) 2026 B&P Proposal Tracker contributors. Its license is in that folder.
 
 ## Transitive and platform-specific packages
 

@@ -31,6 +31,7 @@ const quote = (changes: Partial<Quote> = {}): Quote => ({
   evidenceReference: "Controlled source reference",
   receivedAt: "2026-01-01",
   createdById: "u1",
+  agreementId: null,
   ...changes,
 });
 const item = (changes: Partial<BomItem> = {}): BomItem => ({

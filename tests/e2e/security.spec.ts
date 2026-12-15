@@ -52,6 +52,10 @@ test.afterAll(async () => {
 
 test("unauthenticated business routes fail closed", async ({ request }) => {
   expect((await request.get("/api/workspace")).status()).toBe(401);
+  expect((await request.get("/api/tracker")).status()).toBe(401);
+  const change = { ops: [{ c: "settings", id: "_", fields: { ltaGoal: { o: 15, n: 99 } } }] };
+  const tracker = await request.post("/api/tracker", { headers: { Origin: origin }, data: change });
+  expect(tracker.status()).toBe(401);
   const action = await request.post("/api/actions", {
     headers: { Origin: origin },
     data: {
@@ -89,6 +93,11 @@ test("missing and cross-site origins cannot sign in or mutate", async ({ request
     data: { action: "createContract", payload: {} },
   });
   expect(crossMutation.status()).toBe(403);
+  const crossTracker = await request.post("/api/tracker", {
+    headers: { Origin: "https://attacker.invalid" },
+    data: { ops: [{ c: "tags", id: "t", create: { name: "Not created" } }] },
+  });
+  expect(crossTracker.status()).toBe(403);
   const fetchSite = await request.post("/api/actions", {
     headers: { Origin: origin, "Sec-Fetch-Site": "cross-site" },
     data: { action: "createContract", payload: {} },

@@ -14,6 +14,8 @@ const config = [
       "playwright-report/**",
       "test-results/**",
       "next-env.d.ts",
+      // Copied from the tracker's own repository by scripts/sync-tracker.mjs.
+      "src/tracker/app/**",
     ],
   },
   ...compat.extends("next/core-web-vitals", "next/typescript"),

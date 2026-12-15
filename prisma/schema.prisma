@@ -93,14 +93,22 @@ model Contract {
 
 model Proposal {
   id String @id @default(cuid())
-  number String @unique
-  name String
-  customer String
-  contractId String
-  contract Contract @relation(fields:[contractId], references:[id])
+  // Not unique: imported history can hold an original and its refresh under one number.
+  number String
+  // Name, customer, contract and due date can be completed after a card is started on the tracker.
+  name String @default("")
+  customer String @default("")
+  contractId String?
+  contract Contract? @relation(fields:[contractId], references:[id], onDelete:Restrict)
   ownerId String?
   owner User? @relation(fields:[ownerId], references:[id])
-  materialDueDate DateTime @db.Date
+  materialDueDate DateTime? @db.Date
+  category String @default("production")
+  kickoffDate DateTime? @db.Date
+  completedDate DateTime? @db.Date
+  partNumber String @default("")
+  // Tracker-only details (scores, notes, checklist, rounds, board position). Everything above is shared.
+  tracker Json @default("{}")
   bidType String @default("COMPETITIVE")
   notes String @default("")
   status WorkStatus @default(DRAFT)
@@ -108,6 +116,7 @@ model Proposal {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   boms Bom[]
+  @@index([number])
   @@index([materialDueDate, status])
 }
 
@@ -190,6 +199,8 @@ model Quote {
   receivedAt DateTime @default(now()) @db.Timestamptz(3)
   createdById String
   createdBy User @relation(fields:[createdById],references:[id])
+  // The long-term agreement this price comes from (a TrackerRecord in "agreements").
+  agreementId String?
   selectedBy BomItem[]
   @@index([partNumber,revision])
 }
@@ -270,4 +281,14 @@ model AuditEntry {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   @@index([createdAt])
   @@index([entityType,entityId])
+}
+
+// Tracker data with no workbench table of its own: action items, LTAs, tags, types, settings,
+// scoring versions and how each person appears on the board.
+model TrackerRecord {
+  collection String
+  id String
+  value Json
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  @@id([collection, id])
 }

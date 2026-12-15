@@ -9,7 +9,7 @@ not an employer-endorsed deployment or an approval to process company informatio
 Settle publication rights before publishing this repository; obtain your
 organization's security, hosting and data approvals before entering real records.
 
-See [0.1.0 release notes](docs/RELEASE_NOTES.md) for the included features,
+See [the release notes](docs/RELEASE_NOTES.md) for the included features,
 verification performed and remaining engineering work.
 
 ## What this is for
@@ -20,7 +20,8 @@ instead of adding quantities from competing proposals into an assumed purchase.
 
 The first-release scope is two roles, manual intake, hierarchical make/buy BOMs,
 cross-proposal RFQ preparation, manual quote/LTA/history entry, sourcing, review,
-notifications and record-derived team metrics. The UI and server API remain
+notifications and record-derived team metrics. The full proposal tracker is part of
+the workbench (see below). The UI and server API remain
 separate from any former multi-role demonstration. See
 [the implementation plan](docs/IMPLEMENTATION_PLAN.md) and
 [release checklist](docs/RELEASE_CHECKLIST.md) for acceptance gates.
@@ -32,6 +33,37 @@ packages, not proof that a supplier received a request. Evidence is entered by a
 internal user with a reference; it is not automatically supplier-confirmed.
 File uploads/ingestion are disabled until approved storage, scanning and retention
 are implemented. Do not work around this by putting files in `public/`.
+
+## One record for every proposal
+
+The workbench includes the whole B&P proposal tracker: Overview, Action Item Board,
+Proposal Tracker, LTAs, Analytics, Configuration and About. A proposal and its tracker
+card are the same database record, so nothing is entered twice.
+
+| Entered or done once                         | Used everywhere                                                            |
+| -------------------------------------------- | -------------------------------------------------------------------------- |
+| Number, type, owner, kickoff and due date    | Proposal page, board card, tracker row, analytics and inbox messages.      |
+| BOM line items                               | Line item count, commodity groups, range BOMs and part number on the card. |
+| The last BOM passes review and is completed  | The card completes, with its complexity score kept for analytics.          |
+| A finished proposal is reopened or refreshed | Its BOMs return to sourcing and need a new review.                         |
+| A long-term agreement price                  | The LTA is added to the tracker, or the part is added to an existing LTA.  |
+| A contract typed while creating a proposal   | The contract is created with it and can be chosen for the next one.        |
+
+A card started on the tracker needs only its number, type and owner. The workbench then
+shows what is still missing, such as its contract. Changes save as they are made, and an
+open tracker picks up other people's changes within a few seconds. When two people edit the
+same proposal, different fields are combined; if both change the same field, the later save wins.
+
+The owner, collaborators and managers can change a proposal. Anyone can add notes and claim
+unassigned work. Managers reassign work and change the team's shared settings: proposal types,
+columns, goals, scoring and update notes. The server enforces this and records every change.
+
+Spreadsheet import reads the file in the browser and sends only the reviewed rows; the file is
+not uploaded or stored. PDF and CSV exports are also made in the browser.
+
+The tracker's code in `src/tracker/app` is a generated copy. To update it, keep a clone of the
+tracker's repository next to this one and run `npm run sync:tracker`. The script removes sample
+data and branding, and stops if the tracker has changed in a way it doesn't expect.
 
 ## Technology, in plain language
 
@@ -91,6 +123,7 @@ deliberate hosting change and the security/operations gates below.
 | `npm run db:migrate`                 | Apply reviewed migrations to `DATABASE_URL`; review target first.  |
 | `npm run users:provision -- …`       | Explicitly create an Analyst or Manager.                           |
 | `npm run typecheck` / `npm run lint` | Static checks.                                                     |
+| `npm run sync:tracker`               | Update the built-in tracker from its repository's latest commit.   |
 | `npm test`                           | Unit tests; no application database is implicitly selected.        |
 | `npm run test:integration`           | Service tests using explicit `TEST_DATABASE_URL`.                  |
 | `npm run test:e2e`                   | Production build + dedicated browser server on loopback port 3021. |

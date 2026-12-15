@@ -21,6 +21,39 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
         <rect x="14" y="14" width="7" height="7" rx="1.4" />
       </>
     ),
+    home: <path d="M3 11 12 3l9 8v10h-6v-6H9v6H3V11Z" />,
+    board: (
+      <>
+        <rect x="3" y="3" width="5" height="18" rx="1.4" />
+        <rect x="10" y="3" width="5" height="11" rx="1.4" />
+        <rect x="17" y="3" width="5" height="15" rx="1.4" />
+      </>
+    ),
+    table: (
+      <>
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M3 9h18M3 14.5h18M9 9v11" />
+      </>
+    ),
+    handshake: (
+      <>
+        <path d="M6 3h8l5 5v13H6V3Z" />
+        <path d="M14 3v5h5M9 16c1.5-3 2.5-3 3 0 1-1.5 2-1.5 4 0" />
+      </>
+    ),
+    settings: (
+      <>
+        <path d="M4 7h9m5 0h2M4 17h2m5 0h9" />
+        <circle cx="15.5" cy="7" r="2.5" />
+        <circle cx="8.5" cy="17" r="2.5" />
+      </>
+    ),
+    info: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 11v5M12 8v.01" />
+      </>
+    ),
     layers: (
       <>
         <path d="m3 7 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5M3 17l9 5 9-5" />
@@ -101,7 +134,14 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
 }
 
 export function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: string }) {
-  return <span className={`badge ${tone}`}>{children}</span>;
+  // Some tables use the same tone for all sourced lines.
+  const evidence =
+    children === "Quote" || children === "LTA" || children === "Historical" ? children : undefined;
+  return (
+    <span className={`badge ${tone}`} data-evidence={evidence}>
+      {children}
+    </span>
+  );
 }
 
 export function EmptyState({
@@ -292,7 +332,7 @@ export function Progress({ value }: { value: number }) {
   );
 }
 
-export function formatDate(value: string) {
+export function formatDate(value: string | null) {
   if (!value) return "Not set";
   const date = new Date(value);
   return Number.isNaN(date.getTime())

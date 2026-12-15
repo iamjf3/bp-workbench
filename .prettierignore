@@ -7,3 +7,5 @@ playwright-report
 package-lock.json
 prisma/migrations
 .env
+src/tracker/app
+src/tracker/tracker.css

@@ -39,3 +39,17 @@ time. A previously green run is a point-in-time result, not a security warranty.
 Archive the reviewed dependency/SBOM/advisory evidence with the release, recording
 accepted risks and the reviewer. See `THIRD_PARTY_NOTICES.md` for licensing and
 `SECURITY.md` for operational acceptance.
+
+## Added for the tracker (December 14, 2026)
+
+| Package                                 | Version        | Why                                                           |
+| --------------------------------------- | -------------- | ------------------------------------------------------------- |
+| `@fontsource-variable/inter`            | 5.3.0          | Interface font, served by the app; no font service is called. |
+| `@fontsource/barlow-semi-condensed`     | 5.3.0          | Headings and figures.                                         |
+| `@fontsource/ibm-plex-mono`             | 5.3.0          | Part and proposal numbers.                                    |
+| `html-to-image`, `jspdf`                | 1.11.13, 4.2.1 | Analytics PDF, made in the browser on request.                |
+| `read-excel-file`                       | 9.3.20         | Reads an import spreadsheet in the browser on request.        |
+| `postcss-selector-parser` (development) | 7.2.1          | Keeps workbench styles out of the tracker at build time.      |
+
+These are the tracker's own choices except the last. `npm audit` listed the same 11 advisories
+with and without them.

@@ -28,6 +28,36 @@ function PageHeading({
   );
 }
 
+/** Soonest first; proposals without a due date come last. */
+const byDueDate = (a: Proposal, b: Proposal) =>
+  (a.materialDueDate ?? "9999").localeCompare(b.materialDueDate ?? "9999");
+
+/** Cards started on the tracker may not have a name yet. */
+const proposalName = (proposal: Proposal) => proposal.name || proposal.number;
+
+/** The complexity tier from the tracker, which opens the proposal's card there. */
+function TrackerChip({
+  proposal,
+  openCard,
+}: {
+  proposal: Proposal;
+  openCard: PageProps["openCard"];
+}) {
+  const { tier, number } = proposal;
+  return (
+    <button
+      type="button"
+      className="tracker-link-chip"
+      aria-label={`Open ${number} in the tracker. ${tier ? `Complexity ${tier.label}` : "Complexity not scored"}`}
+      title={tier?.label ?? "Complexity not scored"}
+      onClick={() => openCard(proposal.id)}
+    >
+      {tier ? <span className="tier-dot" style={{ background: tier.color }} /> : null}
+      {tier?.code ?? "Not scored"}
+    </button>
+  );
+}
+
 export function ActionButton({
   children,
   action,
@@ -126,8 +156,7 @@ export function Dashboard(props: PageProps) {
     .filter((proposal) => proposal.status !== "COMPLETE")
     .sort(
       (a, b) =>
-        a.materialDueDate.localeCompare(b.materialDueDate) ||
-        proposalCoverage(a.id, data.boms) - proposalCoverage(b.id, data.boms),
+        byDueDate(a, b) || proposalCoverage(a.id, data.boms) - proposalCoverage(b.id, data.boms),
     );
   return (
     <div className="page-stack">
@@ -196,9 +225,9 @@ export function Dashboard(props: PageProps) {
                 >
                   <span className="priority-rank">{String(index + 1).padStart(2, "0")}</span>
                   <span className="priority-description">
-                    <strong>{proposal.name}</strong>
+                    <strong>{proposalName(proposal)}</strong>
                     <small>
-                      {proposal.number} · {proposal.customer}
+                      {[proposal.number, proposal.customer].filter(Boolean).join(" · ")}
                     </small>
                   </span>
                   <span className="priority-due">
@@ -340,7 +369,7 @@ export function ProposalList(props: PageProps) {
           .includes(search.toLowerCase())
       );
     })
-    .sort((a, b) => a.materialDueDate.localeCompare(b.materialDueDate));
+    .sort((a, b) => byDueDate(a, b));
   return (
     <div className="page-stack">
       <PageHeading
@@ -393,7 +422,9 @@ export function ProposalList(props: PageProps) {
             placeholder="Search proposal, BOM or customer"
           />
         </div>
-        <span className="muted count-label">{matches.length} proposals</span>
+        <span className="muted count-label">
+          {matches.length} {matches.length === 1 ? "proposal" : "proposals"}
+        </span>
       </div>
       {matches.length ? (
         matches.map((proposal) => {
@@ -414,9 +445,13 @@ export function ProposalList(props: PageProps) {
                   onClick={() => openProposal(proposal.id)}
                 >
                   <span className="mono">{proposal.number}</span>
-                  <strong>{proposal.name}</strong>
+                  <strong>{proposalName(proposal)}</strong>
                 </button>
                 <div className="proposal-meta">
+                  {proposal.missing.length ? (
+                    <Badge tone="amber">Needs {proposal.missing.join(", ")}</Badge>
+                  ) : null}
+                  <TrackerChip proposal={proposal} openCard={props.openCard} />
                   <Badge tone={proposal.status === "COMPLETE" ? "teal" : "blue"}>
                     {label(proposal.status)}
                   </Badge>
@@ -425,7 +460,7 @@ export function ProposalList(props: PageProps) {
               </header>
               <div className="proposal-group-sub">
                 <span>
-                  {proposal.customer} · {label(proposal.bidType)}
+                  {[proposal.customer, label(proposal.bidType)].filter(Boolean).join(" · ")}
                 </span>
                 <Ownership {...props} proposal={proposal} />
               </div>
@@ -549,7 +584,8 @@ export function ProposalWorkspace(
     onBack: () => void;
   },
 ) {
-  const { data, proposal, selectedBom, open, onSelectBom, onBack, act } = props;
+  const { data, proposal, selectedBom, open, openCard, onSelectBom, onBack, act } = props;
+  const category = data.categories.find((row) => row.id === proposal.category);
   const [page, setPage] = useState("work");
   const boms = data.boms.filter((row) => row.proposalId === proposal.id);
   const bom = selectedBom?.proposalId === proposal.id ? selectedBom : boms[0];
@@ -573,7 +609,7 @@ export function ProposalWorkspace(
       </div>
       <PageHeading
         eyebrow={proposal.number}
-        title={proposal.name}
+        title={proposalName(proposal)}
         actions={
           <>
             <button
@@ -607,7 +643,7 @@ export function ProposalWorkspace(
       <div className="proposal-context-strip">
         <span>
           <small>Customer</small>
-          <strong>{proposal.customer}</strong>
+          <strong>{proposal.customer || "Not set"}</strong>
         </span>
         <span>
           <small>Material quote due</small>
@@ -619,6 +655,45 @@ export function ProposalWorkspace(
         </span>
         <Ownership {...props} proposal={proposal} />
       </div>
+      <div className="tracker-summary">
+        <span>
+          <small>Proposal type</small>
+          <strong>{category?.name ?? "Not set"}</strong>
+        </span>
+        <span>
+          <small>Part number</small>
+          <strong>{proposal.partNumber || "Not set"}</strong>
+        </span>
+        <span>
+          <small>{proposal.completedDate ? "Completed" : "Kickoff"}</small>
+          <strong>{formatDate(proposal.completedDate ?? proposal.kickoffDate)}</strong>
+        </span>
+        <span>
+          <small>Complexity</small>
+          <TrackerChip proposal={proposal} openCard={openCard} />
+        </span>
+        {proposal.latestNote ? (
+          <span className="tracker-note">
+            <small>
+              Latest note · {proposal.latestNote.author}, {formatDate(proposal.latestNote.at)}
+            </small>
+            <span>{proposal.latestNote.text}</span>
+          </span>
+        ) : null}
+        <button
+          type="button"
+          className="button secondary compact"
+          onClick={() => openCard(proposal.id)}
+        >
+          Open in tracker
+        </button>
+      </div>
+      {proposal.missing.length ? (
+        <div className="notice warning">
+          Still needed: {proposal.missing.join(", ")}. Use Edit details to fill{" "}
+          {proposal.missing.length > 1 ? "them" : "it"} in.
+        </div>
+      ) : null}
       <div className="workspace-tabs" role="tablist" aria-label="Proposal pages">
         {[
           ["work", "BOM workspace"],
@@ -659,7 +734,7 @@ export function ProposalWorkspace(
             </div>
             <div>
               <dt>Customer</dt>
-              <dd>{proposal.customer}</dd>
+              <dd>{proposal.customer || "Not set"}</dd>
             </div>
             <div>
               <dt>Material quote due</dt>
