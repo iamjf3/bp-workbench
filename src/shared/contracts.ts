@@ -166,5 +166,7 @@ export type Workspace = {
   reviews: Review[];
   notifications: Notification[];
   audit: AuditEntry[];
+  /** Changes whenever anyone saves anything; compare with GET /api/changes to stay current. */
+  changes: string;
 };
 export type ActionResult = { ok: boolean; message: string; data?: Record<string, unknown> };

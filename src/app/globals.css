@@ -909,15 +909,23 @@ body {
     font-weight: 700;
   }
   .brand-mark {
-    display: grid;
-    place-items: center;
+    display: block;
     width: 36px;
     height: 36px;
     flex: none;
-    background: var(--brand);
-    color: white;
-    border-radius: var(--radius);
+    object-fit: contain;
     transition: transform var(--t) var(--ease);
+  }
+  .brand-words {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.05;
+  }
+  .brand-sub {
+    margin-top: 2px;
+    font: 700 10.5px/1.2 var(--font-ui);
+    letter-spacing: 0.16em;
+    color: #9aa0a8;
   }
   .brand:hover .brand-mark {
     transform: rotate(-12deg);
@@ -2775,7 +2783,8 @@ dialog.modal::backdrop {
 @media screen and (max-width: 444px) {
   :is(.app-shell, .main-shell) > .topbar {
     .brand-mark {
-      display: none;
+      width: 28px;
+      height: 28px;
     }
     .topbar-context > span {
       display: none;
@@ -2801,6 +2810,9 @@ dialog.modal::backdrop {
   :is(.app-shell, .main-shell) > .topbar {
     padding-inline: 4px;
     gap: 2px;
+    .brand-mark {
+      display: none;
+    }
     .topbar-actions {
       gap: 2px;
     }

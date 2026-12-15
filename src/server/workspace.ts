@@ -9,6 +9,7 @@ import { proposalComplexity } from "@/tracker/app/domain/scoring";
 import type { Agreement } from "@/tracker/app/domain/types";
 import { loadCatalog } from "./tracker/cards";
 import { activeScoring, toCard, type Catalog, type ProposalRow } from "./tracker/project";
+import { changeToken } from "./tracker/state";
 
 /** The parts of the shared record that come from its tracker card. */
 function cardDetails(
@@ -214,6 +215,7 @@ export async function workspace(user: User): Promise<Workspace> {
           reason: value.reason,
           createdAt: value.createdAt.toISOString(),
         })),
+        changes: await changeToken(tx),
       };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },

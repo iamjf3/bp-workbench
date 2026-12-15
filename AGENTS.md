@@ -1,11 +1,12 @@
 # Proposal Workbench
 
-This is an independent, neutral-branded Bids & Proposals application, not the
-parent demonstration. Keep its dependencies, source history and data separate.
+This is an independent Bids & Proposals application, not the parent demonstration. It carries
+the author's own JF Concept mark (`public/brand/jf-concept-mark.png`, also used by the tracker);
+no employer or customer branding. Keep its dependencies, source history and data separate.
 
 - Two operational roles only: ANALYST and MANAGER. No persona switching or demo bypass.
 - Empty business database by default; provision real users explicitly. Test data is synthetic.
-- No company names, logos, staff contacts, real business data, deployment identifiers,
+- No company names, company logos, staff contacts, real business data, deployment identifiers,
   credentials, uploads, databases or backups in source control.
 - One record per proposal. The tracker and the workbench read and write the same `Proposal` row;
   never add a second copy of a shared field or ask for it twice. Values a BOM already states are
@@ -15,6 +16,9 @@ parent demonstration. Keep its dependencies, source history and data separate.
 - Tracker changes go through `src/server/tracker/ops.ts`, which applies the same roles, ownership,
   validation and audit rules as `src/server/actions.ts`.
 - Shared PostgreSQL with real transactions and version/conflict checks. No D1 transaction shim.
+- Several people work at once. Open pages follow `GET /api/changes` and reload when it moves; the
+  tracker merges field by field. An open form keeps the version it opened with, so a stale save
+  gets a conflict instead of overwriting someone else's change.
 - Authentication, authorization, validation, ownership and audit run on the server.
 - Shared RFQs preserve part revision, quality requirements, supplier audience and separate
   proposal quantity scenarios. Never turn quote alternatives into purchase commitments.

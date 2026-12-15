@@ -347,6 +347,74 @@ test("a proposal is entered once and stays the same in the workbench and the tra
   await managerContext.close();
 });
 
+test("people see each other's saves without refreshing, and an outdated form can't overwrite", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const browserErrors: string[] = [];
+  page.on("pageerror", (error) => browserErrors.push(error.message));
+  const number = `${tag}-LIVE`;
+  await page.goto("/login");
+  const loginMark = page.locator(".login-story .brand-mark");
+  await expect(loginMark).toBeVisible();
+  expect(await loginMark.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(
+    0,
+  );
+  await signIn(page, analystEmail);
+  const mark = page.locator(".topbar .brand-mark");
+  expect(await mark.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator(".topbar .brand")).toContainText("JF Concept");
+
+  const managerContext = await browser.newContext();
+  const managerPage = await managerContext.newPage();
+  await signIn(managerPage, managerEmail);
+  await navigate(managerPage, "Proposals & BOMs");
+  await managerPage.getByRole("button", { name: "All proposals", exact: true }).click();
+
+  // The analyst creates a proposal; the manager's open list shows it without a refresh.
+  await page.getByRole("button", { name: "New proposal", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Proposal number", { exact: true }).fill(number);
+  await dialog.getByLabel("Proposal name", { exact: true }).fill("Live first name");
+  await dialog.getByLabel("Contract", { exact: true }).selectOption("new");
+  await dialog.getByLabel("Customer", { exact: true }).fill("Fictional test customer");
+  await dialog.getByLabel("New contract number", { exact: true }).fill(`${tag}-C3`);
+  await dialog.getByLabel("New contract name", { exact: true }).fill("Synthetic contract");
+  await dialog.getByLabel("Material quote due", { exact: true }).fill("2099-10-01");
+  await dialog.getByRole("button", { name: "Create proposal", exact: true }).click();
+  await saved(page);
+  const row = managerPage.getByRole("button", { name: `${number} Live first name` });
+  await expect(row).toBeVisible({ timeout: 15_000 });
+
+  // Both open the same form. The manager saves first; the analyst's outdated form is refused.
+  await navigate(page, "Proposals & BOMs");
+  await page.getByRole("button", { name: "All proposals", exact: true }).click();
+  await page.getByRole("button", { name: `${number} Live first name` }).click();
+  await row.click();
+  await page.getByRole("button", { name: "Edit details", exact: true }).click();
+  await managerPage.getByRole("button", { name: "Edit details", exact: true }).click();
+  await managerPage.getByLabel("Proposal name", { exact: true }).fill("Live manager name");
+  await managerPage.getByRole("button", { name: "Save proposal", exact: true }).click();
+  await saved(managerPage);
+  // Give the analyst's page time to take in the manager's save behind the open form.
+  await expect
+    .poll(async () => page.locator(".page-heading h1, main h1").first().textContent(), {
+      timeout: 15_000,
+    })
+    .toContain("Live manager name");
+  await page.getByLabel("Proposal name", { exact: true }).fill("Live analyst name");
+  await page.getByRole("button", { name: "Save proposal", exact: true }).click();
+  await expect(page.getByRole("dialog").getByText(/changed since you opened it/)).toBeVisible();
+  expect((await db.proposal.findFirstOrThrow({ where: { number } })).name).toBe(
+    "Live manager name",
+  );
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Live manager name", exact: true })).toBeVisible();
+  expect(browserErrors).toEqual([]);
+  await managerContext.close();
+});
+
 test("every tracker page opens without errors or sideways scrolling", async ({ page }) => {
   test.setTimeout(120_000);
   const problems: string[] = [];

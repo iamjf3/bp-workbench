@@ -98,7 +98,7 @@ export function Analytics() {
     setExporting(true);
     try {
       const { exportAnalyticsPdf } = await import('../ui/pdfExport');
-      await exportAnalyticsPdf({ root: bodyRef.current, title, subtitle, filename });
+      await exportAnalyticsPdf({ root: bodyRef.current, title, subtitle, filename, logoUrl: "/brand/jf-concept-mark.png" });
       toast(`Downloaded ${filename}`, { tone: 'success' });
     } catch {
       toast('Could not create the PDF in this browser. Use Print → Save as PDF instead.', { tone: 'error', action: { label: 'Print', run: () => window.print() } });

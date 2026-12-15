@@ -7,8 +7,9 @@
  * src/tracker/tracker.css. Both are generated: change the tracker in its own repository and run
  * this again. Everything specific to the workbench lives beside them and is never overwritten.
  *
- * The tracker's demonstration data, browser storage, sign-in stand-in, branding and contact details
- * are left out: the workbench has real accounts, a server and an empty database.
+ * The tracker's demonstration data, browser storage, sign-in stand-in and contact details are left
+ * out: the workbench has real accounts, a server and an empty database. The JF Concept mark is
+ * served from public/brand, so the analytics PDF points there.
  */
 import { execFileSync } from "node:child_process";
 import {
@@ -182,7 +183,9 @@ const PATCHES = {
       "Use approved data only. The file is read in this browser and is not uploaded; the rows you import are saved.",
     ],
   ],
-  "pages/Analytics.tsx": [[/, logoUrl: `[^`]*brand\/[^`]*`/, ""]],
+  "pages/Analytics.tsx": [
+    [/, logoUrl: `[^`]*brand\/([^`]*)`/, (_, file) => `, logoUrl: "/brand/${file}"`],
+  ],
   "ui/pdfExport.ts": [
     ["`B&P Proposal Tracker  |  ${title}`", "`Proposal Workbench  |  ${title}`"],
     [

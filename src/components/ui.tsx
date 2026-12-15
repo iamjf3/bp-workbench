@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import {
   cloneElement,
   isValidElement,
@@ -10,6 +11,36 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
+
+/** The JF Concept mark, as on the tracker. Decorative: the name beside it says what it is. */
+export function BrandMark({ size = 36 }: { size?: number }) {
+  return (
+    <Image
+      className="brand-mark"
+      src="/brand/jf-concept-mark.png"
+      alt=""
+      width={size}
+      height={size}
+      priority
+      unoptimized
+    />
+  );
+}
+
+/** Mark, app name and the JF Concept line beneath it. */
+export function BrandLockup({ size = 36 }: { size?: number }) {
+  return (
+    <>
+      <BrandMark size={size} />
+      <span className="brand-words">
+        <span className="brand-text">
+          Proposal <strong>Workbench</strong>
+        </span>
+        <span className="brand-sub">JF Concept</span>
+      </span>
+    </>
+  );
+}
 
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {
   const paths: Record<string, ReactNode> = {

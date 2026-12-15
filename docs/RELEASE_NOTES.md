@@ -11,7 +11,11 @@ The proposal tracker is part of the workbench, and both use one record per propo
   fill in the card's counts and part number, and completing or reopening work updates both.
 - Contracts can be created while entering a proposal. Agreement prices create or extend an LTA.
 - Every page has its own address, so reloading and the back button keep your place.
-- Live updates between open browsers, with edits to different fields combined.
+- Live updates between open browsers, with edits to different fields combined. Every page, not
+  only the tracker, picks up other people's saves within about five seconds without Refresh.
+- An open form that someone else's save has made outdated is refused with a conflict instead of
+  overwriting their change.
+- The JF Concept mark in the header, sign-in page, browser tab and analytics PDF.
 
 ## Upgrading
 
@@ -25,8 +29,8 @@ number for each refresh. The server still refuses a new proposal whose number is
 
 Local macOS environment with PostgreSQL 16.13 and made-up records only:
 
-- 13 unit tests, 20 real-PostgreSQL service tests and 12 Chromium browser tests against a
-  production build passed, along with TypeScript, ESLint and formatting checks.
+- 13 unit tests, 20 real-PostgreSQL service tests and 13 Chromium browser tests against a
+  production build passed, including two signed-in people editing the same proposal at once, along with TypeScript, ESLint and formatting checks.
 - The migration was applied to a database that already held proposals.
 - Pages were inspected at 1440, 1024, 768 and 375 pixels wide, an analytics PDF was
   exported, and CSV and Excel files were imported.

@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Field, Icon, values } from "./ui";
+import { BrandLockup, Field, Icon, values } from "./ui";
 
 export function LoginForm() {
   const router = useRouter();
@@ -34,12 +34,7 @@ export function LoginForm() {
     <main className="login-layout">
       <section className="login-story">
         <Link className="brand" href="/login" prefetch={false}>
-          <span className="brand-mark">
-            <Icon name="layers" size={24} />
-          </span>
-          <span>
-            Proposal <strong>Workbench</strong>
-          </span>
+          <BrandLockup />
         </Link>
         <div className="login-message">
           <span className="eyebrow">ONE TEAM. SHARED VISIBILITY.</span>

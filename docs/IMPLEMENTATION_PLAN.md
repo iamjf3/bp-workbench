@@ -11,7 +11,7 @@ datamart connection, deployment approval or production certification is assumed.
 
 The existing multi-role demonstration remains separate. Only reviewed generic
 business rules are extraction candidates; never copy its data, credentials,
-logos, deployment identity, database shortcuts or Git history.
+company logos, deployment identity, database shortcuts or Git history.
 
 ## First release
 

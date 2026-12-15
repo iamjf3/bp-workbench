@@ -53,6 +53,7 @@ test.afterAll(async () => {
 test("unauthenticated business routes fail closed", async ({ request }) => {
   expect((await request.get("/api/workspace")).status()).toBe(401);
   expect((await request.get("/api/tracker")).status()).toBe(401);
+  expect((await request.get("/api/changes")).status()).toBe(401);
   const change = { ops: [{ c: "settings", id: "_", fields: { ltaGoal: { o: 15, n: 99 } } }] };
   const tracker = await request.post("/api/tracker", { headers: { Origin: origin }, data: change });
   expect(tracker.status()).toBe(401);

@@ -54,6 +54,12 @@ shows what is still missing, such as its contract. Changes save as they are made
 open tracker picks up other people's changes within a few seconds. When two people edit the
 same proposal, different fields are combined; if both change the same field, the later save wins.
 
+The rest of the workbench is live too: every open page checks every five seconds whether anyone
+saved something and reloads only if so, so the dashboard, proposals, BOMs and inbox stay current
+without pressing Refresh. A form that is open keeps the version it opened with; if someone else
+saves that record first, saving the form is refused with a conflict instead of overwriting their
+change. Close the form and open it again to see their version.
+
 The owner, collaborators and managers can change a proposal. Anyone can add notes and claim
 unassigned work. Managers reassign work and change the team's shared settings: proposal types,
 columns, goals, scoring and update notes. The server enforces this and records every change.

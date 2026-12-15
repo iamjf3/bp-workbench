@@ -17,7 +17,10 @@ import {
 } from "./workspace-pages";
 import { WorkspaceDialogs, type DialogState } from "./workspace-dialogs";
 import { go, NAVIGATION, useLocation, type NavItem, type View } from "./navigation";
-import { Icon } from "./ui";
+import { BrandLockup, BrandMark, Icon } from "./ui";
+
+/** How often an open page asks whether anyone saved something. */
+const LIVE_MS = 5000;
 
 export type Act = (action: string, payload: Record<string, unknown>) => Promise<ActionResult>;
 export type PageProps = {
@@ -103,6 +106,9 @@ export function Workbench() {
   const { view, proposalId, bomId, trackerPage } = useLocation();
   const [card, setCard] = useState<{ id: string } | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  // An open form keeps the data it opened with. Saving it after someone else changed the record is
+  // then refused with a conflict, instead of quietly overwriting their change.
+  const [dialogData, setDialogData] = useState<Workspace | null>(null);
   const [message, setMessage] = useState("");
   const [mobileMenu, setMobileMenu] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -134,6 +140,48 @@ export function Workbench() {
     });
     return () => controller.abort();
   }, [reload]);
+  const latest = useRef(data);
+  useEffect(() => {
+    latest.current = data;
+  }, [data]);
+  const openDialog = useCallback((next: DialogState) => {
+    setDialogData(latest.current);
+    setDialog(next);
+  }, []);
+  const closeDialog = useCallback(() => {
+    setDialog(null);
+    setDialogData(null);
+  }, []);
+  // Other people's saves appear without pressing Refresh. The tracker pages follow on their own.
+  const seen = data?.changes;
+  useEffect(() => {
+    if (trackerPage || seen === undefined) return;
+    let busy = false;
+    const check = async () => {
+      if (busy || document.visibilityState !== "visible") return;
+      busy = true;
+      try {
+        const response = await fetch("/api/changes", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (response.status === 401) return router.replace("/login");
+        if (!response.ok) return;
+        const { changes } = (await response.json()) as { changes: string };
+        if (changes !== seen) await reload();
+      } catch {
+        // Offline for a moment: the next check tries again.
+      } finally {
+        busy = false;
+      }
+    };
+    const timer = window.setInterval(check, LIVE_MS);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [trackerPage, seen, reload, router]);
   const act: Act = async (action, payload) => {
     const response = await fetch("/api/actions", {
       method: "POST",
@@ -184,8 +232,8 @@ export function Workbench() {
     window.scrollTo({ top: 0, behavior: "instant" });
   }, []);
   const editProposal = useCallback(
-    (id: string) => setDialog({ type: "proposal", proposalId: id }),
-    [],
+    (id: string) => openDialog({ type: "proposal", proposalId: id }),
+    [openDialog],
   );
   useEffect(() => {
     if (!message) return;
@@ -219,9 +267,7 @@ export function Workbench() {
   if (!data)
     return (
       <main className="loading-page">
-        <span className="brand-mark">
-          <Icon name="layers" size={26} />
-        </span>
+        <BrandMark />
         <h1>Proposal Workbench</h1>
         {loadError ? (
           <>
@@ -237,7 +283,7 @@ export function Workbench() {
         )}
       </main>
     );
-  const props: PageProps = { data, act, open: setDialog, openProposal, openCard };
+  const props: PageProps = { data, act, open: openDialog, openProposal, openCard };
   const proposal = data.proposals.find((row) => row.id === proposalId);
   const bom = data.boms.find((row) => row.id === bomId);
   const unread = data.notifications.filter((row) => !row.read).length;
@@ -274,12 +320,7 @@ export function Workbench() {
             navigate("dashboard");
           }}
         >
-          <span className="brand-mark">
-            <Icon name="layers" size={22} />
-          </span>
-          <span>
-            Proposal <strong>Workbench</strong>
-          </span>
+          <BrandLockup />
         </Link>
         <div className="topbar-actions">
           <button
@@ -401,7 +442,12 @@ export function Workbench() {
         </main>
       )}
       {dialog ? (
-        <WorkspaceDialogs data={data} dialog={dialog} act={act} onClose={() => setDialog(null)} />
+        <WorkspaceDialogs
+          data={dialogData ?? data}
+          dialog={dialog}
+          act={act}
+          onClose={closeDialog}
+        />
       ) : null}
     </div>
   );

@@ -11,8 +11,8 @@ Date: October 27, 2026. Unchecked items are gates, not completed assurances.
 - [ ] Confirm repository owner/name and intended visibility; do not assume an
       ambiguous organization name authorizes creating a remote there.
 - [ ] Review the clean standalone staging area only, with fresh history.
-- [ ] Confirm neutral names/assets and no company contacts, deployment IDs,
-      credentials, business records, controlled content or inherited Git history.
+- [ ] Confirm the only brand is the author's JF Concept mark, and no company
+      names, logos, contacts, deployment IDs, credentials, business records, controlled content or inherited Git history.
 - [ ] Confirm generic database/WAL/SHM/journal, upload, backup, report, secret,
       environment, generated artifact and `.local` exclusions.
 - [ ] Run a secret/provenance scan of source and the exact staged files.
