@@ -19,12 +19,13 @@ export const publicUser = (user: User) => ({
 export async function sessionUser() {
   const token = (await cookies()).get(cookieName)?.value;
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
-  const session = await db.session.findUnique({
-    where: { tokenHash: digest(token) },
-    include: { user: true },
+  // One query: open pages call this every few seconds, and hosted plans count queries.
+  return db.user.findFirst({
+    where: {
+      active: true,
+      sessions: { some: { tokenHash: digest(token), expiresAt: { gt: new Date() } } },
+    },
   });
-  if (!session || session.expiresAt.getTime() <= Date.now() || !session.user.active) return null;
-  return session.user;
 }
 export async function requireUser() {
   const user = await sessionUser();

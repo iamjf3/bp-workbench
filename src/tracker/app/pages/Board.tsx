@@ -12,6 +12,7 @@ import { IconAlert, IconCalendar, IconChecklist, IconChevronDown, IconEdit, Icon
 import { Avatar, Button, CategoryChip, ColorPicker, CompleteCheck, MultiSelect, Popover, Segmented, SingleSelect, TagChip, TierBadge, cx, usePopover } from '../ui/primitives';
 import { EMPLOYEE_SWATCHES } from '../ui/uiConstants';
 import { CollaboratorStack } from '../ui/WorkItemParts';
+import { DeleteButton } from '../ui/DeleteDialog';
 
 function applyQuery(q: URLSearchParams): Partial<BoardFilters> | null {
   if (![...q.keys()].length) return null;
@@ -501,6 +502,7 @@ function ProposalCard({ row, today, done }: { row: Row; today: string; done?: bo
         )}
         <span className="card-spacer" />
         <TierBadge na={row.complexity.notTracked} tier={row.complexity.tier} tiers={L.config.tiers} incomplete={!done} />
+        <DeleteButton kind="items" id={p.id} name={p.bpNumber} className="card-delete" />
       </div>
       <CardPartNumber p={p} done={!!done} editing={editingPart} setEditing={setEditingPart} />
       <div className="card-mid">
@@ -575,6 +577,7 @@ function TaskCard({ task: t, today, done }: { task: ActionTask; today: string; d
       <div className="card-top">
         <CompleteCheck checked={done || completing} onChange={onCheck} label={done ? `Reopen ${t.title}` : `Complete ${t.title}`} />
         <span className="card-title">{t.title}</span>
+        <DeleteButton kind="items" id={t.id} name={t.title} className="card-delete" />
       </div>
       {t.details && !done && <p className="card-details">{t.details}</p>}
       <div className="card-mid">

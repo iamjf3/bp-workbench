@@ -5,6 +5,7 @@ import type {
   LiveStatus,
   RemoteOp,
 } from "../app/data/repository";
+import { watchForChanges } from "@/shared/live";
 import { mergeRecord, same } from "../app/domain/merge";
 import type { AppData } from "../app/domain/types";
 import {
@@ -21,10 +22,10 @@ import {
  *
  * Edits show at once and are sent as the fields that changed. The server decides what is saved, so
  * its answer is combined with anything typed since. A change it refuses goes back to what it was,
- * with the reason. While the tracker is open it asks every few seconds whether anything changed.
+ * with the reason. While the tracker is in use it asks every few seconds whether anything changed
+ * (see shared/live).
  */
 
-const POLL_MS = 4000;
 const BATCH = 50;
 const BATCH_BYTES = 900_000;
 
@@ -49,7 +50,7 @@ export class WorkbenchRepository implements DataRepository {
   private handlers: LiveHandlers | null = null;
   private live: LiveStatus = "connecting";
   private queue: Promise<unknown> = Promise.resolve();
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private stopWatching: (() => void) | null = null;
 
   constructor(
     private events: RepositoryEvents,
@@ -78,15 +79,13 @@ export class WorkbenchRepository implements DataRepository {
 
   /** Checks for changes while the tracker is on screen. Returns a function that stops it. */
   watch(): () => void {
-    const check = () => document.visibilityState === "visible" && void this.refresh();
-    if (this.timer) clearInterval(this.timer);
-    this.timer = setInterval(check, POLL_MS);
-    document.addEventListener("visibilitychange", check);
+    this.stopWatching?.();
+    const stop = watchForChanges(() => void this.refresh());
+    this.stopWatching = stop;
     void this.refresh();
     return () => {
-      if (this.timer) clearInterval(this.timer);
-      this.timer = null;
-      document.removeEventListener("visibilitychange", check);
+      stop();
+      if (this.stopWatching === stop) this.stopWatching = null;
     };
   }
 
@@ -113,8 +112,8 @@ export class WorkbenchRepository implements DataRepository {
   }
 
   async clear(): Promise<void> {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    this.stopWatching?.();
+    this.stopWatching = null;
   }
 
   private async exchange(): Promise<void> {

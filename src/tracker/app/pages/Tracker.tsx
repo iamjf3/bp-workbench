@@ -8,7 +8,11 @@ import { useLookups, type Lookups } from '../state/hooks';
 import { store, useCurrentRows, useData } from '../state/store';
 import { setUI, toast, useUI } from '../state/ui';
 import { undoable } from '../ui/actions';
-import { IconDownload, IconPlus, IconSearch, IconUpload, IconX } from '../ui/icons';
+import { askDelete, DeleteButton } from '../ui/DeleteDialog';
+import { IconDownload, IconPlus, IconSearch, IconTrash, IconUpload, IconX } from '../ui/icons';
+
+/** The last column, with each row's delete button. */
+const ACTIONS_WIDTH = 44;
 import { ImportWizard } from '../ui/ImportWizard';
 import { SlideIndicator, useSlideIndicator } from '../ui/slide';
 import { Avatar, Button, Checkbox, MultiSelect, Popover, Segmented, cx, usePopover } from '../ui/primitives';
@@ -146,7 +150,7 @@ function TrackerTable({ category, exportRef }: { category: CategoryId; exportRef
   const total = useMemo(() => rows.reduce((n, r) => n + Number(r.p.category === category), 0), [rows, category]);
   const allSel = list.length > 0 && list.every((r) => selected.has(r.p.id));
   const someSel = selected.size > 0;
-  const totalWidth = 44 + visible.reduce((s, c) => s + widths.widthOf(c), 0);
+  const totalWidth = 44 + ACTIONS_WIDTH + visible.reduce((s, c) => s + widths.widthOf(c), 0);
 
   return (
     <>
@@ -192,6 +196,7 @@ function TrackerTable({ category, exportRef }: { category: CategoryId; exportRef
             {visible.map((c) => (
               <col key={c.key} data-col={c.key} style={{ width: widths.widthOf(c) }} />
             ))}
+            <col style={{ width: ACTIONS_WIDTH }} />
           </colgroup>
           <TrackerHead
             tracker={category}
@@ -208,6 +213,7 @@ function TrackerTable({ category, exportRef }: { category: CategoryId; exportRef
                 <Checkbox checked={allSel} indeterminate={someSel && !allSel} onChange={(v) => setSelected(v ? new Set(list.map((r) => r.p.id)) : new Set())} label="Select all rows" />
               </th>
             }
+            trail={<th className="row-actions-col" aria-label="Row actions" />}
           />
           <tbody>
             {list.map((r) => (
@@ -264,6 +270,9 @@ const TrackerRow = memo(function TrackerRow({
       {columns.map((c) => (
         <Cell key={c.key} column={c} row={row} L={L} editing={editing === c.key} setEditing={(on) => onEdit(on ? [p.id, c.key] : null)} />
       ))}
+      <td className="row-actions-col">
+        <DeleteButton kind="items" id={p.id} name={p.bpNumber} />
+      </td>
     </tr>
   );
 });
@@ -313,6 +322,9 @@ function BulkBar({ ids, onClear, onExport }: { ids: string[]; onClear: () => voi
       </Button>
       <Button size="sm" icon={<IconDownload size={15} />} onClick={onExport}>
         Export selected
+      </Button>
+      <Button size="sm" variant="danger" icon={<IconTrash size={15} />} onClick={() => askDelete('items', ids)}>
+        Delete…
       </Button>
       <button type="button" className="link-btn" onClick={onClear}>
         Clear selection

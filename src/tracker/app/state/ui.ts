@@ -70,7 +70,12 @@ interface UIState {
   ltaGoalView: { team: LtaGoalView; individual: LtaGoalView };
   searchOpen: boolean;
   identityOpen: boolean;
+  /** Records waiting for the person to confirm their deletion (see ui/DeleteDialog). */
+  deleting: DeleteRequest | null;
 }
+
+/** Proposals and action items can be deleted together; LTAs on their own. */
+export type DeleteRequest = { kind: 'items' | 'agreements'; ids: string[] };
 
 export const EMPTY_BOARD_FILTERS: BoardFilters = {
   search: '',
@@ -103,6 +108,7 @@ let state: UIState = {
   ltaGoalView: { team: 'yearly', individual: 'individual' },
   searchOpen: false,
   identityOpen: false,
+  deleting: null,
 };
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());

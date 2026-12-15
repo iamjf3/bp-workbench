@@ -107,6 +107,7 @@ export function TrackerHead({
   widthOf,
   onWidth,
   lead,
+  trail,
 }: {
   tracker: string;
   /** Visible columns, in order. */
@@ -120,6 +121,8 @@ export function TrackerHead({
   onWidth: (key: string, width: number | null) => void;
   /** Heading cell before the first column (row selection). */
   lead?: ReactNode;
+  /** A last header cell after the columns, such as the row actions. */
+  trail?: ReactNode;
 }) {
   const row = useRef<HTMLTableRowElement>(null);
   const ghost = useRef<HTMLDivElement>(null);
@@ -288,6 +291,7 @@ export function TrackerHead({
             </th>
           );
         })}
+        {trail}
       </tr>
       {drag && (
         <Portal>

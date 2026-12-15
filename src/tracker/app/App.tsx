@@ -12,6 +12,7 @@ import { ErrorBoundary } from './ui/ErrorBoundary';
 import { AddRefreshModal, NewActionModal } from './ui/NewActionModal';
 import { TaskDrawer } from './ui/TaskDrawer';
 import { RecordsDrawer } from './ui/RecordsDrawer';
+import { DeleteDialog } from './ui/DeleteDialog';
 import { Overview } from './pages/Overview';
 import { TrackerToolbar } from '../tracker-toolbar';
 import { Board } from './pages/Board';
@@ -138,6 +139,7 @@ function GlobalLayers() {
       <NewActionModal open={!!np} preset={np ?? {}} onClose={() => setUI({ newProposal: null })} />
       <AddRefreshModal proposalId={refreshFrom} onClose={() => setUI({ refreshFrom: null })} />
       {searchOpen && <GlobalSearch onClose={() => setUI({ searchOpen: false })} />}
+      <DeleteDialog />
     </>
   );
 }

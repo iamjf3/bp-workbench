@@ -14,6 +14,7 @@ import { Button, EmptyState, MultiSelect, Segmented, Select, cx } from '../ui/pr
 import { ColumnsButton, TrackerHead, useColumnWidths, useTrackerColumns, type HeadSort } from '../ui/trackerColumns';
 import { LtaCell, ltaColumnAlign, ltaColumnSort, ltaColumnWidth, ltaCsvValue, PartList } from './ltas/columns';
 import { compareSort } from './tracker/columnView';
+import { DeleteButton } from '../ui/DeleteDialog';
 
 type StatusFilter = 'all' | LtaStatus;
 type GoalFilter = 'all' | 'yes' | 'no';
@@ -230,12 +231,13 @@ export function Ltas() {
       ) : (
         <>
           {!narrow && <div className="sheet lta-sheet">
-            <table ref={table} className="sheet-table lta-table" style={{ width: visible.reduce((n, c) => n + widths.widthOf(c), 0) }}>
+            <table ref={table} className="sheet-table lta-table" style={{ width: 44 + visible.reduce((n, c) => n + widths.widthOf(c), 0) }}>
               <colgroup>
                 {/* The last column takes any spare room. */}
                 {visible.map((c, i) => (
                   <col key={c.key} data-col={c.key} style={i < visible.length - 1 ? { width: widths.widthOf(c) } : undefined} />
                 ))}
+                <col style={{ width: 44 }} />
               </colgroup>
               <TrackerHead
                 tracker={LTA_TRACKER}
@@ -250,6 +252,7 @@ export function Ltas() {
                 align={(key) => ltaColumnAlign(visible.find((c) => c.key === key)!)}
                 widthOf={widths.widthOf}
                 onWidth={widths.setWidth}
+                trail={<th className="row-actions-col" aria-label="Row actions" />}
               />
               <tbody>
                 {list.map((a) => (
@@ -286,6 +289,7 @@ export function Ltas() {
                     {a.source === 'seed' && ' · Sample'}
                   </span>
                 </button>
+                <DeleteButton kind="agreements" id={a.id} name={`${a.supplier} LTA`} className="lta-card-delete" />
                 {a.fileRef && (
                   <span className="lta-card-file">
                     <FileRef value={a.fileRef} compact />
@@ -344,6 +348,9 @@ const LtaRow = memo(function LtaRow({ a, columns, L, status, onOpen }: { a: Agre
       {columns.map((c) => (
         <LtaCell key={c.key} column={c} a={a} L={L} status={status} />
       ))}
+      <td className="row-actions-col">
+        <DeleteButton kind="agreements" id={a.id} name={`${a.supplier} LTA`} />
+      </td>
     </tr>
   );
 });

@@ -576,6 +576,60 @@ export function ProposalList(props: PageProps) {
   );
 }
 
+/**
+ * Deletes a proposal after a second click. It is one record with the tracker card and the action
+ * board, so it goes from all of them. Proposals with BOMs are completed instead.
+ */
+function DeleteProposal({
+  act,
+  proposal,
+  hasBoms,
+  allowed,
+  onDeleted,
+}: {
+  act: PageProps["act"];
+  proposal: Proposal;
+  hasBoms: boolean;
+  allowed: boolean;
+  onDeleted: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const reason = hasBoms
+    ? "A proposal with BOMs can’t be deleted. Complete it instead."
+    : !allowed
+      ? "Only the proposal owner or a manager can delete it."
+      : undefined;
+  if (!asking)
+    return (
+      <button
+        className="button ghost danger-text"
+        disabled={Boolean(reason)}
+        title={reason}
+        onClick={() => setAsking(true)}
+        type="button"
+      >
+        Delete
+      </button>
+    );
+  return (
+    <span className="delete-confirm" role="group" aria-label={`Delete ${proposal.number}`}>
+      Delete {proposal.number} from the tracker, action board and workbench for everyone?
+      <ActionButton
+        className="button danger compact"
+        action={async () => {
+          await act("deleteProposal", { proposalId: proposal.id });
+          onDeleted();
+        }}
+      >
+        Delete
+      </ActionButton>
+      <button className="button secondary compact" onClick={() => setAsking(false)} type="button">
+        Cancel
+      </button>
+    </span>
+  );
+}
+
 export function ProposalWorkspace(
   props: PageProps & {
     proposal: Proposal;
@@ -612,6 +666,13 @@ export function ProposalWorkspace(
         title={proposalName(proposal)}
         actions={
           <>
+            <DeleteProposal
+              act={act}
+              proposal={proposal}
+              hasBoms={boms.length > 0}
+              allowed={canEditProposal}
+              onDeleted={onBack}
+            />
             <button
               className="button secondary"
               disabled={!canEditProposal}

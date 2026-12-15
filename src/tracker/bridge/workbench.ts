@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Workspace } from "@/shared/contracts";
-import type { Employee } from "../app/domain/types";
+import type { ActionTask, Agreement, Employee, Proposal } from "../app/domain/types";
 import { UNASSIGNED_ID } from "./protocol";
 
 /** What the tracker's screens can use from the workbench around them. */
@@ -29,6 +29,43 @@ export function possibleOwners(people: Employee[]): Employee[] {
 /** The owner a new action starts with: the one asked for if possible, otherwise the person signed in. */
 export function defaultOwner(wanted?: string): string | undefined {
   return wanted ?? context?.data.user.id;
+}
+
+/**
+ * Why the signed-in person can't delete a record, or null if they can. The server applies the same
+ * rules; this only keeps a button from offering what it would refuse.
+ */
+export function whyNotDelete(
+  record:
+    | { kind: "proposal"; value: Proposal }
+    | { kind: "task"; value: ActionTask & { createdById?: string } }
+    | { kind: "agreement"; value: Agreement & { createdById?: string } },
+): string | null {
+  const data = context?.data;
+  if (!data) return null;
+  const me = data.user.id;
+  const manager = data.user.role === "MANAGER";
+  if (record.kind === "proposal") {
+    const p = record.value;
+    if (data.boms.some((bom) => bom.proposalId === p.id))
+      return "It has BOMs, so it can’t be deleted. Complete it instead.";
+    if (!manager && p.assigneeId !== me) return "Only its owner or a manager can delete it.";
+    return null;
+  }
+  if (record.kind === "task") {
+    const t = record.value;
+    if (!manager && ![t.createdById, t.assigneeId, ...t.collaboratorIds].includes(me))
+      return "Only the people on it or a manager can delete it.";
+    return null;
+  }
+  const a = record.value;
+  const on = [a.owner, ...a.collaborators].some((who) => who.employeeId === me);
+  if (!manager && !on && a.createdById !== me)
+    return "Only the people on it or a manager can delete it.";
+  const prices = data.quotes.filter((quote) => quote.agreementId === a.id).length;
+  if (prices)
+    return `${prices} recorded price${prices === 1 ? " uses" : "s use"} it, so it can’t be deleted. Set its expiration date instead.`;
+  return null;
 }
 
 export function useWorkbench(): WorkbenchContext | null {

@@ -8,6 +8,7 @@ import { useLookups, useLtaGoal } from '../state/hooks';
 import { store, useData, useStore, useToday } from '../state/store';
 import { toast } from '../state/ui';
 import { columnsFor, CustomFieldInput } from './CustomColumns';
+import { askDelete } from './DeleteDialog';
 import { IconCopy, IconExternal, IconPlus, IconTrash } from './icons';
 import { Avatar, Button, Checkbox, Field, Modal, Select, cx } from './primitives';
 import { DateInput } from './ProposalDrawer';
@@ -232,11 +233,6 @@ export function PersonPicker({ value, onChange, single, exclude = [], label }: {
   );
 }
 
-/** Remove an LTA for everyone, with Undo. */
-export function removeAgreement(a: Agreement) {
-  const gone = store.removeAgreement(a.id);
-  if (gone) toast(`${a.supplier} LTA removed`, { action: { label: 'Undo', run: () => store.restoreAgreements([gone]) } });
-}
 
 /** Add (agreement = null) or edit an LTA. */
 export function LtaEditor({ open, agreement, onClose }: { open: boolean; agreement: Agreement | null; onClose: () => void }) {
@@ -311,8 +307,8 @@ export function LtaEditor({ open, agreement, onClose }: { open: boolean; agreeme
       footer={
         <>
           {agreement && (
-            <Button variant="ghost" className="btn-danger-text foot-left" icon={<IconTrash size={16} />} onClick={() => { onClose(); removeAgreement(agreement); }}>
-              Remove LTA
+            <Button variant="ghost" className="btn-danger-text foot-left" icon={<IconTrash size={16} />} onClick={() => { onClose(); askDelete('agreements', [agreement.id]); }}>
+              Delete LTA
             </Button>
           )}
           <Button onClick={onClose}>Cancel</Button>

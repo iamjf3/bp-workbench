@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type { ActionResult, Workspace } from "@/shared/contracts";
+import { watchForChanges } from "@/shared/live";
 import { refreshTracker, TrackerWorkspace } from "@/tracker/tracker-workspace";
 import {
   Dashboard,
@@ -20,7 +21,6 @@ import { go, NAVIGATION, useLocation, type NavItem, type View } from "./navigati
 import { BrandLockup, BrandMark, Icon } from "./ui";
 
 /** How often an open page asks whether anyone saved something. */
-const LIVE_MS = 5000;
 
 export type Act = (action: string, payload: Record<string, unknown>) => Promise<ActionResult>;
 export type PageProps = {
@@ -158,7 +158,7 @@ export function Workbench() {
     if (trackerPage || seen === undefined) return;
     let busy = false;
     const check = async () => {
-      if (busy || document.visibilityState !== "visible") return;
+      if (busy) return;
       busy = true;
       try {
         const response = await fetch("/api/changes", {
@@ -175,12 +175,7 @@ export function Workbench() {
         busy = false;
       }
     };
-    const timer = window.setInterval(check, LIVE_MS);
-    document.addEventListener("visibilitychange", check);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", check);
-    };
+    return watchForChanges(() => void check());
   }, [trackerPage, seen, reload, router]);
   const act: Act = async (action, payload) => {
     const response = await fetch("/api/actions", {

@@ -384,6 +384,28 @@ body {
     background: var(--warn-soft);
     border-color: var(--warn);
   }
+  .button.danger {
+    color: white;
+    background: var(--bad);
+    border-color: transparent;
+  }
+  .button.danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--bad) 84%, black);
+  }
+  .button.danger-text {
+    color: var(--bad-text);
+  }
+  .button.danger-text:hover:not(:disabled) {
+    background: var(--bad-soft);
+  }
+  .delete-confirm {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    color: var(--bad-text);
+    font-size: var(--fs-sm);
+  }
   .button.teal {
     color: white;
     background: var(--teal);

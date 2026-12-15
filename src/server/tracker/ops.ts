@@ -296,7 +296,11 @@ async function updateCard(tx: Tx, user: User, op: TrackerOp): Promise<unknown> {
   return (await loadCard(tx, card.id))!.card;
 }
 
-async function removeCard(tx: Tx, user: User, id: string): Promise<null> {
+/**
+ * Deletes a proposal everywhere at once: the tracker, the action board and the workbench pages
+ * all show this one record. Used by the tracker and by the workbench's own proposal page.
+ */
+export async function removeCard(tx: Tx, user: User, id: string): Promise<null> {
   const loaded = await loadCard(tx, id);
   if (!loaded) return null;
   if (loaded.row.boms.length)

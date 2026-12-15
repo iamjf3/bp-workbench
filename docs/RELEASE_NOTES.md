@@ -12,9 +12,16 @@ The proposal tracker is part of the workbench, and both use one record per propo
 - Contracts can be created while entering a proposal. Agreement prices create or extend an LTA.
 - Every page has its own address, so reloading and the back button keep your place.
 - Live updates between open browsers, with edits to different fields combined. Every page, not
-  only the tracker, picks up other people's saves within about five seconds without Refresh.
+  only the tracker, picks up other people's saves within about 15 seconds without Refresh. Pages
+  stop checking while hidden or after five minutes without use, which keeps a free database
+  plan's daily query allowance.
 - An open form that someone else's save has made outdated is refused with a conflict instead of
   overwriting their change.
+- Delete buttons on every tracker row, board card and LTA row, a bulk Delete for selected
+  tracker rows, and Delete on the workbench's proposal page. Each asks first, names anything
+  that can't be deleted and why, and offers Undo. A deleted proposal leaves the tracker, the
+  action board, analytics and the workbench pages at once, because they share one record.
+  Proposals with BOMs are completed instead, and LTAs with recorded prices are given an end date.
 - The JF Concept mark in the header, sign-in page, browser tab and analytics PDF.
 - Hosting on Cloudflare Workers with a PostgreSQL database such as Neon, reached through
   Hyperdrive: `npm run cf:deploy` and `npm run cf:provision`. See docs/OPERATIONS.md.
@@ -33,7 +40,7 @@ number for each refresh. The server still refuses a new proposal whose number is
 
 Local macOS environment with PostgreSQL 16.13 and made-up records only:
 
-- 15 unit tests, 22 real-PostgreSQL service tests and 13 Chromium browser tests passed, the
+- 18 unit tests, 24 real-PostgreSQL service tests and 14 Chromium browser tests passed, the
   browser tests both against a Node production build and against the Cloudflare Workers build
   served locally by wrangler, including two signed-in people editing the same proposal at once,
   along with TypeScript, ESLint and formatting checks.

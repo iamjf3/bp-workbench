@@ -369,6 +369,101 @@ it("adds an LTA from its first price and reuses it for the next", async () => {
   expect(removed.refused).toMatch(/2 recorded prices use/);
 });
 
+it("deletes a proposal from either place, and it leaves the tracker, board and workbench", async () => {
+  const fromTracker = await intake();
+  const fromWorkbench = await intake();
+  const now = new Date().toISOString();
+  const taskId = `task-${randomUUID().slice(0, 8)}`;
+  const task = {
+    title: `${tag} follow up`,
+    details: "",
+    assigneeId: analyst.id,
+    collaboratorIds: [],
+    order: 5,
+    status: "active",
+    startDate: null,
+    dueDate: null,
+    completedDate: null,
+    completedBy: null,
+    tagIds: [],
+    checklist: [],
+    notes: [],
+    activity: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  expect(
+    (await save(analyst, { c: "tasks", id: taskId, create: task }))[0].refused,
+  ).toBeUndefined();
+
+  // Someone else's work can't be deleted by a teammate; it stays everywhere.
+  const [refused] = await save(peer, { c: "proposals", id: fromTracker, remove: true });
+  expect(refused.refused).toMatch(/Only the owner or a manager/);
+  const [taskRefused] = await save(peer, { c: "tasks", id: taskId, remove: true });
+  expect(taskRefused.refused).toMatch(/Only the people on this action item/);
+  await expect(
+    performAction(peer, "deleteProposal", { proposalId: fromWorkbench }),
+  ).rejects.toThrow(/Only the owner or a manager/);
+
+  // The tracker removes a proposal and an action item in one save.
+  const removed = await save(
+    analyst,
+    { c: "proposals", id: fromTracker, remove: true },
+    { c: "tasks", id: taskId, remove: true },
+  );
+  expect(removed.map((result) => result.refused)).toEqual([undefined, undefined]);
+  // The workbench's proposal page deletes the same record.
+  await performAction(analyst, "deleteProposal", { proposalId: fromWorkbench });
+  await expect(
+    performAction(analyst, "deleteProposal", { proposalId: fromWorkbench }),
+  ).rejects.toThrow(/already deleted/);
+
+  const { data } = await trackerState(manager);
+  const gone = [fromTracker, fromWorkbench];
+  expect(data!.proposals.filter((value) => gone.includes(value.id))).toEqual([]);
+  expect(data!.tasks.find((value) => value.id === taskId)).toBeUndefined();
+  const pages = await workspace(manager);
+  expect(pages.proposals.filter((value) => gone.includes(value.id))).toEqual([]);
+  expect(await db.proposal.count({ where: { id: { in: gone } } })).toBe(0);
+  expect(
+    await db.auditEntry.count({ where: { action: "PROPOSAL_DELETED", entityId: { in: gone } } }),
+  ).toBe(2);
+
+  // A proposal with BOMs is completed instead, from either place.
+  const priced = await intake();
+  await addBom(priced);
+  const [kept] = await save(manager, { c: "proposals", id: priced, remove: true });
+  expect(kept.refused).toMatch(/has BOMs/);
+  await expect(performAction(manager, "deleteProposal", { proposalId: priced })).rejects.toThrow(
+    /has BOMs/,
+  );
+});
+
+it("deletes an LTA nobody has priced against", async () => {
+  const now = new Date().toISOString();
+  const lta = {
+    supplier: `${tag} Supplier`,
+    partNumbers: [`${tag}-PART`],
+    owner: { employeeId: analyst.id, name: analyst.name },
+    collaborators: [],
+    signedDate: day(-5),
+    expiresDate: null,
+    fileRef: "",
+    notes: "",
+    createdAt: now,
+    updatedAt: now,
+    createdBy: analyst.name,
+    source: "user",
+  };
+  const id = `lta-${randomUUID().slice(0, 8)}`;
+  expect((await save(analyst, { c: "agreements", id, create: lta }))[0].refused).toBeUndefined();
+  expect((await save(peer, { c: "agreements", id, remove: true }))[0].refused).toMatch(
+    /Only the people on this LTA/,
+  );
+  expect((await save(analyst, { c: "agreements", id, remove: true }))[0].refused).toBeUndefined();
+  expect((await trackerState(manager)).data!.agreements.find((a) => a.id === id)).toBeUndefined();
+});
+
 it("keeps shared settings, types and scoring with managers", async () => {
   const { data } = await trackerState(analyst);
   const { settings, scoringVersions, categories } = data!;

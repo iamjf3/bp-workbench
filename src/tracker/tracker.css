@@ -1623,3 +1623,19 @@ body.is-col-moving .bpt, body.is-col-moving .bpt * { cursor: grabbing !important
   .bpt .goal-year { flex: 1 1 86px; }
   .bpt .goal-year .input { width: 100%; }
 }
+
+/* ───────── Delete buttons on rows and cards (ui/DeleteDialog) ───────── */
+.bpt .sheet-table .row-actions-col { width: 44px; padding: 0 !important; text-align: center; vertical-align: middle; }
+.bpt .delete-btn { color: var(--muted); }
+.bpt .delete-btn:hover, .bpt .delete-btn:focus-visible { color: var(--bad); background: var(--bad-soft); }
+.bpt .row-actions-col .delete-btn, .bpt .card-delete { opacity: 0; transition: opacity 0.12s ease; }
+.bpt tr:hover .row-actions-col .delete-btn, .bpt tr:focus-within .row-actions-col .delete-btn,
+.bpt .card:hover .card-delete, .bpt .card:focus-within .card-delete, .bpt .delete-btn:focus-visible { opacity: 1; }
+.bpt .card-delete { flex: none; margin: -4px -6px -4px -2px; }
+.bpt .lta-card-delete { position: absolute; right: 10px; bottom: 9px; }
+.bpt .lta-cards .lta-card-file { right: 46px; }
+@media (hover: none) { .bpt .row-actions-col .delete-btn, .bpt .card-delete { opacity: 1; } }
+.bpt .delete-dialog { display: flex; flex-direction: column; gap: 12px; }
+.bpt .delete-blocked ul { margin: 6px 0 0; padding-left: 20px; font-size: var(--fs-sm); color: var(--muted); }
+.bpt .delete-blocked li + li { margin-top: 4px; }
+.bpt .delete-blocked b { color: var(--ink); font-weight: 600; }

@@ -11,11 +11,11 @@ import { CARD_FIELDS, toAppData } from "./project";
  * transaction, so their number identifies what a browser has already seen.
  */
 export async function changeToken(tx: Tx | typeof db): Promise<string> {
-  const [entries, accounts] = await Promise.all([
-    tx.auditEntry.count(),
-    tx.user.count({ where: { active: true } }),
-  ]);
-  return `${entries}.${accounts}`;
+  // One query, since open pages ask for this every few seconds.
+  const [row] = await tx.$queryRaw<{ entries: bigint; accounts: bigint }[]>`
+    SELECT (SELECT count(*) FROM "AuditEntry") AS entries,
+           (SELECT count(*) FROM "User" WHERE "active") AS accounts`;
+  return `${row.entries}.${row.accounts}`;
 }
 
 export async function trackerState(user: User): Promise<TrackerState> {

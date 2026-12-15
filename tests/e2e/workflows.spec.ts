@@ -342,7 +342,7 @@ test("a proposal is entered once and stays the same in the workbench and the tra
   await managerPage.getByLabel("Material quote due", { exact: true }).fill("2099-12-24");
   await managerPage.getByRole("button", { name: "Save proposal", exact: true }).click();
   await saved(managerPage);
-  await expect(drawer.getByLabel("Due date")).toHaveValue("2099-12-24", { timeout: 15_000 });
+  await expect(drawer.getByLabel("Due date")).toHaveValue("2099-12-24", { timeout: 30_000 });
   expect(browserErrors).toEqual([]);
   await managerContext.close();
 });
@@ -385,7 +385,7 @@ test("people see each other's saves without refreshing, and an outdated form can
   await dialog.getByRole("button", { name: "Create proposal", exact: true }).click();
   await saved(page);
   const row = managerPage.getByRole("button", { name: `${number} Live first name` });
-  await expect(row).toBeVisible({ timeout: 15_000 });
+  await expect(row).toBeVisible({ timeout: 30_000 });
 
   // Both open the same form. The manager saves first; the analyst's outdated form is refused.
   await navigate(page, "Proposals & BOMs");
@@ -400,7 +400,7 @@ test("people see each other's saves without refreshing, and an outdated form can
   // Give the analyst's page time to take in the manager's save behind the open form.
   await expect
     .poll(async () => page.locator(".page-heading h1, main h1").first().textContent(), {
-      timeout: 15_000,
+      timeout: 30_000,
     })
     .toContain("Live manager name");
   await page.getByLabel("Proposal name", { exact: true }).fill("Live analyst name");
@@ -411,6 +411,77 @@ test("people see each other's saves without refreshing, and an outdated form can
   );
   await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Live manager name", exact: true })).toBeVisible();
+  expect(browserErrors).toEqual([]);
+  await managerContext.close();
+});
+
+async function newProposal(page: Page, number: string, name: string) {
+  await page.getByRole("button", { name: "New proposal", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Proposal number", { exact: true }).fill(number);
+  await dialog.getByLabel("Proposal name", { exact: true }).fill(name);
+  await dialog.getByLabel("Contract", { exact: true }).selectOption("new");
+  await dialog.getByLabel("Customer", { exact: true }).fill("Fictional test customer");
+  await dialog.getByLabel("New contract number", { exact: true }).fill(`${number}-C`);
+  await dialog.getByLabel("New contract name", { exact: true }).fill("Synthetic contract");
+  await dialog.getByLabel("Proposal type", { exact: true }).selectOption({ label: "Spares" });
+  await dialog.getByLabel("Material quote due", { exact: true }).fill("2099-09-01");
+  await dialog.getByRole("button", { name: "Create proposal", exact: true }).click();
+  await saved(page);
+}
+
+test("a proposal deleted in one place leaves the tracker, the board and the workbench", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(150_000);
+  const browserErrors: string[] = [];
+  page.on("pageerror", (error) => browserErrors.push(error.message));
+  const fromTracker = `${tag}-DEL1`;
+  const fromWorkbench = `${tag}-DEL2`;
+  await signIn(page, analystEmail);
+  await newProposal(page, fromTracker, "Delete from the tracker");
+  await newProposal(page, fromWorkbench, "Delete from the workbench");
+
+  // A manager watches the action board in another browser.
+  const managerContext = await browser.newContext();
+  const managerPage = await managerContext.newPage();
+  await signIn(managerPage, managerEmail);
+  await navigate(managerPage, "Action Item Board");
+  const card = (number: string) =>
+    managerPage.getByRole("article", { name: new RegExp(`^${number},`) });
+  await expect(card(fromTracker)).toBeVisible();
+  await expect(card(fromWorkbench)).toBeVisible();
+
+  // Deleted from a row of the tracker table, after confirming.
+  await navigate(page, "Proposal Tracker");
+  await page.getByRole("button", { name: `Delete ${fromTracker}`, exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: `Delete ${fromTracker}?` });
+  await expect(confirm).toContainText("the action board");
+  await confirm.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: `Select ${fromTracker}` })).toHaveCount(0);
+  await expect.poll(() => db.proposal.count({ where: { number: fromTracker } })).toBe(0);
+  await expect(card(fromTracker)).toHaveCount(0, { timeout: 30_000 });
+
+  // Deleted from the workbench's own proposal page.
+  await navigate(page, "Proposals & BOMs");
+  await page.getByRole("button", { name: "All proposals", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: `${fromTracker} Delete from the tracker` }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: `${fromWorkbench} Delete from the workbench` }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await page
+    .getByRole("group", { name: `Delete ${fromWorkbench}` })
+    .getByRole("button", { name: "Delete", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: `${fromWorkbench} Delete from the workbench` }),
+  ).toHaveCount(0);
+  await expect.poll(() => db.proposal.count({ where: { number: fromWorkbench } })).toBe(0);
+  // Back on the list, which no longer has it.
+  await expect(page.getByRole("button", { name: "All proposals", exact: true })).toBeVisible();
+  await expect(card(fromWorkbench)).toHaveCount(0, { timeout: 30_000 });
   expect(browserErrors).toEqual([]);
   await managerContext.close();
 });

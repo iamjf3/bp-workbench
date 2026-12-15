@@ -77,12 +77,20 @@ How it fits together:
 
 Cost notes, as of December 2026 (check the providers' current terms):
 
-- Cloudflare's free Workers plan allows 10 ms of processor time per request. Sign-in's password
-  check alone takes longer by design, so plan on Workers Paid (US$5 a month).
+- Cloudflare's free Workers plan allows 10 ms of processor time per request. Most requests
+  fit, because time spent waiting on the database doesn't count. Sign-in's password check takes
+  about 100 ms by design. Cloudflare stops a Worker that goes over the limit consistently, and
+  sign-in happens about once per person per workday, so it may be allowed; if sign-in shows
+  "Error 1102", the free plan isn't enough and Workers Paid (US$5 a month) is. The Worker's
+  Metrics page in the Cloudflare dashboard shows processor time per request.
+- Hyperdrive's free plan allows 100,000 database queries a day (reset at midnight UTC). Open
+  pages check for changes every 15 seconds and stop after five minutes without use or while the
+  tab is hidden; each check is two queries. One page in use all workday is about 4,000 queries,
+  so roughly 20 people working all day fit, with room for their saves and page loads.
 - Neon's free plan includes 1 GB of storage per project, plenty for a workbench that stores text
   only, and 100 compute hours a month at the smallest size. The database runs while anyone has a
-  workbench page open, because open pages check for changes every five seconds, and Neon stops
-  it a few minutes after the last page closes. A team working office hours uses about half the
+  workbench page in use, because open pages check for changes, and Neon stops it a few minutes
+  after the last page goes idle or closes. A team working office hours uses about half the
   allowance; pages left open overnight use more. When the allowance runs out the database pauses
   until the next month unless you upgrade.
 

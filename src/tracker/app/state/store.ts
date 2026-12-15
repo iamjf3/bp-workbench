@@ -757,10 +757,19 @@ export class Store {
     this.updateProposal(id, { untracked: tracked ? cur.filter((f) => f !== field) : [...cur, field] }, { undo: `${tracked ? 'Track' : 'Mark N/A'} on ${p.bpNumber}` });
   }
 
-  deleteProposal(id: string) {
-    const prev = this.get(id);
-    if (!prev) return;
-    this.commit(this.renumberBoth(this.state.data.proposals.filter((p) => p.id !== id), this.state.data.tasks), { undo: `Delete ${prev.bpNumber}` });
+  /**
+   * Delete proposals and action items in one change, with one Undo. The tracker, the board and the
+   * workbench all show the same records, so they disappear from every view at once.
+   */
+  deleteItems(ids: string[]): number {
+    const set = new Set(ids);
+    const { proposals, tasks } = this.state.data;
+    const names = [...proposals.filter((p) => set.has(p.id)).map((p) => p.bpNumber), ...tasks.filter((t) => set.has(t.id)).map((t) => t.title)];
+    const gone = names.length;
+    if (!gone) return 0;
+    const label = gone === 1 ? `Delete ${names[0]}` : `Delete ${gone} items`;
+    this.commit(this.renumberBoth(proposals.filter((p) => !set.has(p.id)), tasks.filter((t) => !set.has(t.id))), { undo: label });
+    return gone;
   }
 
   /* ───────────── notes ───────────── */
@@ -891,12 +900,6 @@ export class Store {
     if (!prev || prev.status !== 'completed') return;
     const next: ActionTask = { ...prev, status: 'active', completedDate: null, completedBy: null, order: this.nextOrder(prev.assigneeId), activity: [...prev.activity, this.act('reopened', 'Reopened')], updatedAt: now() };
     this.commit({ tasks: this.mapTasks((t) => (t.id === id ? next : t)) }, { undo: `Reopen ${prev.title}` });
-  }
-
-  deleteTask(id: string) {
-    const prev = this.getTask(id);
-    if (!prev) return;
-    this.commit(this.renumberBoth(this.state.data.proposals, this.state.data.tasks.filter((t) => t.id !== id)), { undo: `Delete ${prev.title}` });
   }
 
   /* ───────────── employees ───────────── */
@@ -1151,9 +1154,11 @@ export class Store {
     return rec.id;
   }
 
-  removeAgreement(id: string): Agreement | null {
-    const gone = this.state.data.agreements.find((a) => a.id === id) ?? null;
-    if (gone) this.commit({ agreements: this.state.data.agreements.filter((a) => a.id !== id) });
+  /** Remove LTAs for everyone. Returns them for Undo. */
+  removeAgreements(ids: string[]): Agreement[] {
+    const set = new Set(ids);
+    const gone = this.state.data.agreements.filter((a) => set.has(a.id));
+    if (gone.length) this.commit({ agreements: this.state.data.agreements.filter((a) => !set.has(a.id)) });
     return gone;
   }
 

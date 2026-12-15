@@ -51,11 +51,12 @@ card are the same database record, so nothing is entered twice.
 
 A card started on the tracker needs only its number, type and owner. The workbench then
 shows what is still missing, such as its contract. Changes save as they are made, and an
-open tracker picks up other people's changes within a few seconds. When two people edit the
+open tracker picks up other people's changes within about 15 seconds. When two people edit the
 same proposal, different fields are combined; if both change the same field, the later save wins.
 
-The rest of the workbench is live too: every open page checks every five seconds whether anyone
-saved something and reloads only if so, so the dashboard, proposals, BOMs and inbox stay current
+The rest of the workbench is live too: every open page checks every 15 seconds whether anyone
+saved something and reloads only if so (pages stop checking while hidden or after five minutes
+without use, and check again as soon as someone returns), so the dashboard, proposals, BOMs and inbox stay current
 without pressing Refresh. A form that is open keeps the version it opened with; if someone else
 saves that record first, saving the form is refused with a conflict instead of overwriting their
 change. Close the form and open it again to see their version.

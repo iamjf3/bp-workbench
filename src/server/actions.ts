@@ -24,6 +24,7 @@ import {
   logCard,
   refreshProposal,
 } from "./tracker/cards";
+import { removeCard } from "./tracker/ops";
 
 const text = (max = 200) => z.string().trim().max(max);
 const required = (max = 200) => text(max).min(1, "Complete all required fields.");
@@ -343,6 +344,13 @@ async function execute(
       proposal.id,
     );
     return { ok: true, message: "Proposal details saved." };
+  }
+  if (action === "deleteProposal") {
+    const input = z.object({ proposalId: id }).strict().parse(payload);
+    if (!(await tx.proposal.findUnique({ where: { id: input.proposalId }, select: { id: true } })))
+      throw new AppError("Someone else already deleted this proposal.", 404);
+    await removeCard(tx, user, input.proposalId);
+    return { ok: true, message: "Proposal deleted." };
   }
   if (action === "createBom") {
     const input = z

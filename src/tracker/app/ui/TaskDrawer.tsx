@@ -5,6 +5,7 @@ import { useLookups } from '../state/hooks';
 import { store, useData } from '../state/store';
 import { closeProposal } from '../state/ui';
 import { toggleComplete, undoable } from './actions';
+import { askDelete } from './DeleteDialog';
 import { IconCheck, IconTrash, IconX } from './icons';
 import { Button, Drawer, Field, IconButton, Select, cx } from './primitives';
 import { ActivityTab, DateInput, NotesTab, StoreChecklist } from './ProposalDrawer';
@@ -50,7 +51,7 @@ function TaskBody({ t }: { t: ActionTask }) {
             <Button variant={done ? 'secondary' : 'primary'} icon={done ? undefined : <IconCheck size={16} />} onClick={() => toggleComplete(t.id)}>
               {done ? 'Reopen' : 'Complete'}
             </Button>
-            <IconButton label="Delete action item" onClick={() => { closeProposal(); store.deleteTask(t.id); undoable(`“${t.title}” deleted`); }}>
+            <IconButton label="Delete action item" onClick={() => askDelete('items', [t.id])}>
               <IconTrash />
             </IconButton>
             <IconButton label="Close (Esc)" onClick={closeProposal}>
