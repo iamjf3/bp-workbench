@@ -901,4 +901,114 @@ describe("trusted B&P service workflows", () => {
     ]);
     expect(snapshot.audit).toEqual([]);
   });
+
+  it("requires the packaging toggle and a packaging standard, and clears a price when the request changes", async () => {
+    const { proposalId, itemId } = await scenario();
+    const supplierId = await eligibleSupplier("PACK");
+    const request = {
+      bomItemId: itemId,
+      supplierId,
+      height: "12.5",
+      heightUnit: "IN",
+      weight: "4",
+      weightUnit: "LB",
+      standard: "Please quote to the highest packaging standard you offer.",
+      responseDueDate: futureDate(7),
+      requestedValidThrough: futureDate(90),
+    };
+    await expect(action(context.analyst, "savePackagingRequest", request)).rejects.toThrow(
+      /Packaging needed/,
+    );
+    const version = async () =>
+      (await db.proposal.findUniqueOrThrow({ where: { id: proposalId } })).version;
+    await action(context.analyst, "updateProposal", {
+      proposalId,
+      expectedVersion: await version(),
+      packagingRequired: true,
+    });
+    expect(
+      (await db.proposal.findUniqueOrThrow({ where: { id: proposalId } })).packagingRequired,
+    ).toBe(true);
+    // The standard is mandatory, and a placeholder doesn't count.
+    for (const standard of ["", "  ", "TBD", "n/a"])
+      await expect(
+        action(context.analyst, "savePackagingRequest", { ...request, standard }),
+      ).rejects.toThrow();
+    await expect(
+      action(context.analyst, "savePackagingRequest", { ...request, height: "0" }),
+    ).rejects.toThrow(/height/);
+    await expect(action(context.peer, "savePackagingRequest", request)).rejects.toThrow(
+      /Claim this BOM/,
+    );
+    const requestId = await idAction(context.analyst, "savePackagingRequest", request, "requestId");
+    await expect(action(context.analyst, "savePackagingRequest", request)).rejects.toThrow(
+      /already/,
+    );
+    const sha256 = "a".repeat(64);
+    await action(context.analyst, "exportPackagingRequests", { requestIds: [requestId], sha256 });
+    let row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
+    expect(row.status).toBe("EXPORTED");
+    await action(context.analyst, "recordPackagingQuote", {
+      requestId,
+      expectedVersion: row.version,
+      unitPrice: "3.25",
+      setupCharge: "40",
+      currency: "usd",
+      leadTimeDays: 10,
+      validThrough: futureDate(60),
+      quoteReference: "Synthetic packaging quote PQ-1",
+    });
+    row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
+    expect([row.status, row.currency, row.unitPrice?.toString()]).toEqual([
+      "QUOTED",
+      "USD",
+      "3.25",
+    ]);
+    // Same request, new notes: the price stays.
+    await action(context.analyst, "savePackagingRequest", {
+      ...request,
+      requestId,
+      expectedVersion: row.version,
+      notes: "Ship flat",
+    });
+    row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
+    expect(row.status).toBe("QUOTED");
+    // A stale form is refused instead of overwriting.
+    await expect(
+      action(context.analyst, "savePackagingRequest", {
+        ...request,
+        requestId,
+        expectedVersion: row.version - 1,
+      }),
+    ).rejects.toThrow();
+    // A different standard answers a different question, so the old price goes.
+    await action(context.analyst, "savePackagingRequest", {
+      ...request,
+      requestId,
+      expectedVersion: row.version,
+      standard: "Quote to MIL-STD-2073-1, method 41.",
+    });
+    row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
+    expect([row.status, row.unitPrice, row.quoteReference]).toEqual(["REQUESTED", null, ""]);
+    const actions = (
+      await db.auditEntry.findMany({
+        where: { entityId: requestId },
+        orderBy: { createdAt: "asc" },
+      })
+    ).map((entry) => entry.action);
+    expect(actions).toEqual([
+      "PACKAGING_REQUESTED",
+      "PACKAGING_RFQ_EXPORTED",
+      "PACKAGING_QUOTE_RECORDED",
+      "PACKAGING_REQUEST_UPDATED",
+      "PACKAGING_REQUEST_UPDATED",
+    ]);
+    const loaded = await workspace(context.analyst);
+    expect(loaded.packaging.find((entry) => entry.id === requestId)).toMatchObject({
+      proposalId,
+      standard: "Quote to MIL-STD-2073-1, method 41.",
+      height: "12.5",
+      heightUnit: "IN",
+    });
+  });
 });

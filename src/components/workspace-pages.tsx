@@ -1,11 +1,13 @@
 "use client";
 
+import { SlideGroup } from "./motion";
 import { useState, type ReactNode } from "react";
 import type { Bom, BomItem, Proposal, Rfq } from "@/shared/contracts";
 import type { PageProps } from "./workbench";
 import { Badge, EmptyState, Icon, Progress, downloadContent, formatDate, label, money } from "./ui";
 import { SmallBusinessPlanPanel } from "./small-business-plan";
 import { AuditExportPanel } from "./audit-export";
+import { PackagingPanel, PackagingSwitch } from "./packaging";
 
 function PageHeading({
   eyebrow,
@@ -398,7 +400,7 @@ export function ProposalList(props: PageProps) {
         }
       />
       <div className="filter-bar">
-        <div className="segmented" aria-label="Proposal scope">
+        <SlideGroup active={scope} className="segmented" aria-label="Proposal scope">
           {[
             ["mine", "My BOMs"],
             ["all", "All proposals"],
@@ -414,7 +416,7 @@ export function ProposalList(props: PageProps) {
               {title}
             </button>
           ))}
-        </div>
+        </SlideGroup>
         <div className="search-field">
           <Icon name="search" size={17} />
           <input
@@ -716,6 +718,7 @@ export function ProposalWorkspace(
           <small>Bid type</small>
           <strong>{label(proposal.bidType)}</strong>
         </span>
+        <PackagingSwitch data={data} act={act} proposal={proposal} />
         <Ownership {...props} proposal={proposal} />
       </div>
       <div className="tracker-summary">
@@ -757,11 +760,18 @@ export function ProposalWorkspace(
           {proposal.missing.length > 1 ? "them" : "it"} in.
         </div>
       ) : null}
-      <div className="workspace-tabs" role="tablist" aria-label="Proposal pages">
+      <SlideGroup
+        active={page}
+        variant="underline"
+        className="workspace-tabs"
+        role="tablist"
+        aria-label="Proposal pages"
+      >
         {[
           ["work", "BOM workspace"],
           ["details", "Proposal details"],
           ["sbplan", "Small business plan"],
+          ["packaging", "Packaging"],
           ["evidence", "Quotes & pricing history"],
           ["reviews", "Review history"],
           ["audit", "Audit & export"],
@@ -778,7 +788,7 @@ export function ProposalWorkspace(
             {title}
           </button>
         ))}
-      </div>
+      </SlideGroup>
       {page === "sbplan" ? (
         bom ? (
           <>
@@ -822,6 +832,16 @@ export function ProposalWorkspace(
             />
           </section>
         )
+      ) : null}
+      {page === "packaging" ? (
+        <PackagingPanel
+          data={data}
+          act={act}
+          proposal={proposal}
+          bom={bom}
+          boms={boms}
+          onSelectBom={onSelectBom}
+        />
       ) : null}
       {page === "audit" ? <AuditExportPanel proposal={proposal} changes={data.changes} /> : null}
       {page === "details" ? (
@@ -1404,7 +1424,7 @@ export function RfqPage(props: PageProps) {
         </div>
       </div>
       <div className="filter-bar">
-        <div className="segmented">
+        <SlideGroup active={tab} className="segmented">
           <button
             type="button"
             aria-pressed={tab === "demand"}
@@ -1421,7 +1441,7 @@ export function RfqPage(props: PageProps) {
           >
             Prepared packages ({data.rfqs.length})
           </button>
-        </div>
+        </SlideGroup>
         <div className="search-field">
           <Icon name="search" size={17} />
           <input
@@ -1673,7 +1693,7 @@ export function QuotesPage(props: PageProps) {
         }
       />
       <div className="filter-bar">
-        <div className="segmented">
+        <SlideGroup active={kind} className="segmented">
           {[
             ["ALL", "All evidence"],
             ["QUOTE", "Quotes"],
@@ -1690,7 +1710,7 @@ export function QuotesPage(props: PageProps) {
               {title}
             </button>
           ))}
-        </div>
+        </SlideGroup>
         <div className="search-field">
           <Icon name="search" size={17} />
           <input
@@ -1959,7 +1979,7 @@ export function InboxPage({ data, act, openProposal }: PageProps) {
         detail="Assignments and review decisions, linked to the work they affect."
       />
       <div className="filter-bar">
-        <div className="segmented">
+        <SlideGroup active={unreadOnly} className="segmented">
           <button
             className={!unreadOnly ? "selected" : ""}
             type="button"
@@ -1982,7 +2002,7 @@ export function InboxPage({ data, act, openProposal }: PageProps) {
           >
             Unread ({data.notifications.filter((row) => !row.read).length})
           </button>
-        </div>
+        </SlideGroup>
       </div>
       <section className="panel inbox-layout">
         <div className="inbox-list" aria-label="Messages">

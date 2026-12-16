@@ -107,6 +107,22 @@ actions and is labeled a working package. Each download is recorded in the chang
 A passed check means a record is present and consistent, not that its reasoning is adequate,
 and the package is an organizing aid, not a government determination of any kind.
 
+## Packaging
+
+Each proposal has a **Packaging needed** switch, in the proposal header, on the Packaging tab and
+in Edit details. Turn it on and the Packaging tab lists the BOM's delivered (top-level) items.
+For each one, enter the height and weight with their units, the packaging supplier, the
+response date and how long the quote should stay valid, and the **packaging standard to quote
+to**. The standard is required: write a specification (for example MIL-STD-2073-1 or
+ASTM D3951) or an instruction such as "please quote to the highest standard". Suggestions fill
+the field with one click and can be edited.
+
+Export request for a supplier downloads a CSV with every line and its standard; nothing is sent
+automatically. Record price stores the supplier's unit price, setup charge, currency, lead time,
+validity and quote reference. Packaging is priced on its own, separate from part quotes, and the
+tab totals current prices by currency. Changing an item's size, weight, standard or supplier
+clears a price recorded for the old request, and every change is in the audit history.
+
 ## Technology, in plain language
 
 | Tool                           | Purpose                                                        |

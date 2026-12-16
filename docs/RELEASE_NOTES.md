@@ -42,6 +42,17 @@ The proposal tracker is part of the workbench, and both use one record per propo
   single or directed source can't be selected without a justification reference.
 - An Audit & export tab with readiness checks grouped by check, and a numbered audit package
   ZIP with a manifest of SHA-256 digests. See the README.
+- A Packaging needed switch on each proposal (in the proposal header, the Packaging tab and
+  Edit details). When it is on, the Packaging tab takes each delivered item's height, weight,
+  units, packaging supplier and the packaging standard to quote to. The standard is required:
+  a named specification or an instruction such as "quote to the highest standard". Requests
+  export as a CSV per supplier (nothing is emailed), packaging prices are recorded separately
+  from part prices, and changing an item's size, weight, standard or supplier clears a price
+  recorded for the old request.
+- The tracker's sliding selection on the workbench's tabs and segmented buttons, its switch
+  for on/off settings, a press effect on every button, and a short exit animation when a
+  dialog closes. All of it is plain CSS motion and turns off with the system's reduced-motion
+  setting.
 - Loading a large BOM is about ten times faster: each line now looks only at the prices for its
   own part.
 
@@ -49,7 +60,8 @@ The proposal tracker is part of the workbench, and both use one record per propo
 
 Run `npm ci`, `npm run db:generate` and `npm run db:migrate`. The migrations keep existing
 proposals. The small business and audit fields start empty, so existing BOMs will show
-findings until their dates, price analysis and supplier status are filled in. Their kickoff date is set to the day they were created, completed ones get the day
+findings until their dates, price analysis and supplier status are filled in. Packaging
+starts off for every existing proposal. Their kickoff date is set to the day they were created, completed ones get the day
 they were last updated, and their type is Production; correct these on the tracker if needed.
 Proposal numbers are no longer unique in the database, because imported history can repeat a
 number for each refresh. The server still refuses a new proposal whose number is in use.
@@ -63,6 +75,9 @@ Local macOS environment with PostgreSQL 16.13 and made-up records only:
   served locally by wrangler, including two signed-in people editing the same proposal at once,
   along with TypeScript, ESLint and formatting checks.
 - The migration was applied to a database that already held proposals.
+- After the packaging change: 51 unit tests, 28 real-PostgreSQL service tests and the 14
+  Chromium browser tests against a Node production build passed. The Workers build was not
+  re-run for this change.
 - The small business plan and audit package were checked on a made-up 2,500-line BOM: the
   package's ZIP and Word file open, and every SHA-256 digest in its manifest matches. An
   independent review of the new code found 30 issues, including false passes in the audit

@@ -31,6 +31,8 @@ export type Proposal = {
   pricingAsOf: string | null;
   submittedOn: string | null;
   submissionReference: string;
+  /** Whether the delivered items need packaging quoted. */
+  packagingRequired: boolean;
 };
 export type BomItem = {
   id: string;
@@ -243,6 +245,7 @@ export type Workspace = {
   boms: Bom[];
   suppliers: Supplier[];
   commodityGroups: CommodityGroup[];
+  packaging: PackagingRequest[];
   quotes: Quote[];
   rfqs: Rfq[];
   reviews: Review[];
@@ -250,5 +253,36 @@ export type Workspace = {
   audit: AuditEntry[];
   /** Changes whenever anyone saves anything; compare with GET /api/changes to stay current. */
   changes: string;
+};
+export const HEIGHT_UNITS = ["IN", "CM"] as const;
+export const WEIGHT_UNITS = ["LB", "KG"] as const;
+/** A packaging quote request for one delivered item, and the supplier's response once recorded. */
+export type PackagingRequest = {
+  id: string;
+  proposalId: string;
+  bomId: string;
+  bomItemId: string;
+  supplierId: string;
+  height: string;
+  heightUnit: (typeof HEIGHT_UNITS)[number];
+  weight: string;
+  weightUnit: (typeof WEIGHT_UNITS)[number];
+  /** The packaging standard to quote to, such as a named specification or "the highest standard". */
+  standard: string;
+  responseDueDate: string;
+  requestedValidThrough: string;
+  notes: string;
+  status: "REQUESTED" | "EXPORTED" | "QUOTED";
+  exportedAt: string | null;
+  unitPrice: string | null;
+  setupCharge: string | null;
+  currency: string | null;
+  leadTimeDays: number | null;
+  quoteValidThrough: string | null;
+  quoteReference: string;
+  quotedAt: string | null;
+  createdById: string;
+  version: number;
+  updatedAt: string;
 };
 export type ActionResult = { ok: boolean; message: string; data?: Record<string, unknown> };

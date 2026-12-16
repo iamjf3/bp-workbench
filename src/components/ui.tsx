@@ -3,10 +3,14 @@
 import Image from "next/image";
 import {
   cloneElement,
+  createContext,
   isValidElement,
+  useCallback,
+  useContext,
   useEffect,
   useId,
   useRef,
+  useState,
   type FormEvent,
   type ReactElement,
   type ReactNode,
@@ -250,6 +254,15 @@ export function Dialog({
   busy?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [closing, setClosing] = useState(false);
+  // Closing by hand plays the tracker's short exit before the dialog goes; reduced motion skips it.
+  const close = useCallback(() => {
+    if (closing) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (still) return onClose();
+    setClosing(true);
+    setTimeout(onClose, 170);
+  }, [closing, onClose]);
   const titleId = useId();
   const descriptionId = useId();
   useEffect(() => {
@@ -264,12 +277,12 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
-      className={`modal${wide ? " wide" : ""}`}
+      className={`modal${wide ? " wide" : ""}${closing ? " is-closing" : ""}`}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onCancel={(event) => {
         event.preventDefault();
-        if (!busy) onClose();
+        if (!busy) close();
       }}
       onClick={(event) => {
         if (!busy && event.target === event.currentTarget) {
@@ -280,7 +293,7 @@ export function Dialog({
             event.clientY < bounds.top ||
             event.clientY > bounds.bottom
           )
-            onClose();
+            close();
         }
       }}
     >
@@ -293,16 +306,20 @@ export function Dialog({
           type="button"
           className="icon-button"
           aria-label="Close dialog"
-          onClick={onClose}
+          onClick={close}
           disabled={busy}
         >
           <Icon name="close" />
         </button>
       </header>
-      {children}
+      <DialogClose.Provider value={close}>{children}</DialogClose.Provider>
     </dialog>
   );
 }
+
+/** The open dialog's animated close, for Cancel buttons inside it. */
+const DialogClose = createContext<(() => void) | null>(null);
+export const useDialogClose = (fallback: () => void) => useContext(DialogClose) ?? fallback;
 
 export function FormShell({
   children,
@@ -319,6 +336,7 @@ export function FormShell({
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onClose: () => void;
 }) {
+  const cancel = useDialogClose(onClose);
   return (
     <form onSubmit={onSubmit}>
       <div className="modal-body">
@@ -332,7 +350,7 @@ export function FormShell({
       <footer className="modal-footer">
         <span>Changes are saved to your shared workspace.</span>
         <div className="button-row">
-          <button type="button" className="button secondary" onClick={onClose} disabled={busy}>
+          <button type="button" className="button secondary" onClick={cancel} disabled={busy}>
             Cancel
           </button>
           <button className="button primary" type="submit" disabled={busy}>

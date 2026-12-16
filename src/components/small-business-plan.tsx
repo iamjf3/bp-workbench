@@ -1,5 +1,6 @@
 "use client";
 
+import { SlideGroup } from "./motion";
 import { useDeferredValue, useMemo, useState } from "react";
 import type { Bom, BomItem, CommodityGroup, Proposal, Workspace } from "@/shared/contracts";
 import {
@@ -558,7 +559,12 @@ function Breakdown({ plan, bom, data }: { plan: SmallBusinessPlan; bom: Bom; dat
             lines are work done in house and not subcontracted.
           </p>
         </div>
-        <div className="segmented" role="tablist" aria-label="Group the dollars by">
+        <SlideGroup
+          active={view}
+          className="segmented"
+          role="tablist"
+          aria-label="Group the dollars by"
+        >
           {(
             [
               ["suppliers", "By supplier"],
@@ -580,7 +586,7 @@ function Breakdown({ plan, bom, data }: { plan: SmallBusinessPlan; bom: Bom; dat
               {text}
             </button>
           ))}
-        </div>
+        </SlideGroup>
       </header>
       <div className="filter-bar sbp-filter">
         <div className="search-field">

@@ -1,5 +1,6 @@
 "use client";
 
+import { SlideGroup, Switch } from "./motion";
 import { useState } from "react";
 import {
   ANALYSIS_METHODS,
@@ -171,6 +172,7 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
     proposal?.contractId || (proposal ? "" : data.contracts[0]?.id) || NEW,
   );
   const { busy, error, save } = useSave(act, onClose);
+  const [packagingRequired, setPackagingRequired] = useState(proposal?.packagingRequired ?? false);
   const contract = data.contracts.find((row) => row.id === contractId);
   const categories = data.categories.filter(
     (row) => !row.archived || row.id === proposal?.category,
@@ -216,6 +218,7 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
             pricingAsOf: inputText(input.pricingAsOf) || null,
             submittedOn: inputText(input.submittedOn) || null,
             submissionReference: inputText(input.submissionReference),
+            packagingRequired,
           });
         }}
       >
@@ -307,6 +310,14 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
                 <option value="SOLE_SOURCE">Sole source</option>
               </select>
             </Field>
+            <div className="full-span switch-field">
+              <Switch
+                checked={packagingRequired}
+                onChange={setPackagingRequired}
+                label="Packaging needed"
+                hint="Turn on to request packaging quotes with each delivered item’s size, weight and packaging standard."
+              />
+            </div>
             <Field label="Kickoff" optional>
               <input
                 type="date"
@@ -1219,7 +1230,7 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
     >
       <div className="modal-body">
         <div className="filter-bar">
-          <div className="segmented">
+          <SlideGroup active={filter} className="segmented">
             {[
               ["current", "Quotes & LTAs"],
               ["history", "Historical bases"],
@@ -1235,7 +1246,7 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
                 {title}
               </button>
             ))}
-          </div>
+          </SlideGroup>
         </div>
         <div className="notice info">
           Totals use this line’s required quantity, supplier MOQ and every additional charge.

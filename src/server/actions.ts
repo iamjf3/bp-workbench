@@ -4,7 +4,9 @@ import { z } from "zod";
 import {
   ANALYSIS_METHODS,
   EXCLUSION_RESULTS,
+  HEIGHT_UNITS,
   SOCIOECONOMIC,
+  WEIGHT_UNITS,
   SOURCING_BASES,
   type ActionResult,
   type AnalysisMethod,
@@ -230,6 +232,7 @@ const proposalFields = {
   pricingAsOf: date.nullable().optional(),
   submittedOn: date.nullable().optional(),
   submissionReference: text(500).optional(),
+  packagingRequired: z.boolean().optional(),
 };
 /** Optional dates of the audit timeline, as database values. Unset stays as it was. */
 function timeline(input: { pricingAsOf?: string | null; submittedOn?: string | null }) {
@@ -450,6 +453,14 @@ async function execute(
       lines.push(["partNumber", `Part number set to ${input.partNumber || "the BOM’s"}`]);
     if (changed(input.category, proposal.category))
       lines.push(["category", "Proposal type changed"]);
+    if (
+      input.packagingRequired !== undefined &&
+      input.packagingRequired !== proposal.packagingRequired
+    )
+      lines.push([
+        "edited",
+        input.packagingRequired ? "Packaging marked as needed" : "Packaging marked as not needed",
+      ]);
     if (changed(pricingAsOf, proposal.pricingAsOf && dateOnly(proposal.pricingAsOf)))
       lines.push([
         "dates",
@@ -473,6 +484,7 @@ async function execute(
         submittedOn: proposal.submittedOn && dateOnly(proposal.submittedOn),
         submissionReference: proposal.submissionReference,
         solicitationReference: proposal.solicitationReference,
+        packagingRequired: proposal.packagingRequired,
       },
       input,
     );
@@ -885,6 +897,252 @@ async function execute(
       ok: true,
       message: input.amount ? "Total proposal amount saved." : "Total proposal amount cleared.",
     };
+  }
+  if (action === "savePackagingRequest") {
+    const measure = (max: number, message: string) =>
+      decimal.refine(
+        (value) => /^\d{1,9}(\.\d{1,3})?$/.test(value) && Number(value) > 0 && Number(value) <= max,
+        message,
+      );
+    const input = z
+      .object({
+        requestId: id.optional(),
+        expectedVersion: version.optional(),
+        bomItemId: id,
+        supplierId: id,
+        height: measure(100000, "Enter a height greater than zero, with up to three decimals."),
+        heightUnit: z.enum(HEIGHT_UNITS),
+        weight: measure(1000000, "Enter a weight greater than zero, with up to three decimals."),
+        weightUnit: z.enum(WEIGHT_UNITS),
+        // Required: the supplier must know what to quote to.
+        standard: required(1000)
+          .min(3, "Say which packaging standard to quote to.")
+          .refine((value) => !isPlaceholder(value), "Say which packaging standard to quote to."),
+        responseDueDate: date,
+        requestedValidThrough: date,
+        notes: text(2000).default(""),
+      })
+      .strict()
+      .refine((value) => !value.requestId || value.expectedVersion, "Reload and try again.")
+      .refine(
+        (value) => value.requestedValidThrough >= value.responseDueDate,
+        "Validity must run at least to the response date.",
+      )
+      .parse(payload);
+    const item = await tx.bomItem.findUnique({
+      where: { id: input.bomItemId },
+      include: { bom: { include: { proposal: true } }, packaging: true },
+    });
+    if (!item) throw new AppError("BOM line not found.", 404);
+    ownBom(user, item.bom);
+    if (!item.bom.proposal.packagingRequired)
+      throw new AppError("Turn on Packaging needed for this proposal first.");
+    const supplier = await tx.supplier.findUnique({ where: { id: input.supplierId } });
+    if (!supplier || supplier.eligibility !== "ELIGIBLE")
+      throw new AppError("Choose an eligible packaging supplier.");
+    const { requestId, expectedVersion, bomItemId, ...fields } = input;
+    const data = {
+      ...fields,
+      responseDueDate: asDate(fields.responseDueDate),
+      requestedValidThrough: asDate(fields.requestedValidThrough),
+    };
+    if (!requestId) {
+      if (item.packaging)
+        throw new AppError("This item already has a packaging request. Reload to see it.", 409);
+      const created = await tx.packagingRequest.create({
+        data: { ...data, bomItemId, createdById: user.id },
+      });
+      await audit(tx, user, "PACKAGING_REQUESTED", "PackagingRequest", created.id, undefined, {
+        ...input,
+        partNumber: item.partNumber,
+      });
+      return { ok: true, message: "Packaging request saved.", data: { requestId: created.id } };
+    }
+    const current = item.packaging;
+    if (!current || current.id !== requestId)
+      throw new AppError("Packaging request not found.", 404);
+    // A changed size, weight, standard or supplier makes any recorded price answer a different question.
+    const resets =
+      current.supplierId !== fields.supplierId ||
+      current.standard !== fields.standard ||
+      !current.height.equals(fields.height) ||
+      current.heightUnit !== fields.heightUnit ||
+      !current.weight.equals(fields.weight) ||
+      current.weightUnit !== fields.weightUnit;
+    const cleared = resets
+      ? {
+          status: "REQUESTED",
+          exportedAt: null,
+          unitPrice: null,
+          setupCharge: null,
+          currency: null,
+          leadTimeDays: null,
+          quoteValidThrough: null,
+          quoteReference: "",
+          quotedAt: null,
+          quotedById: null,
+        }
+      : {};
+    if (
+      (
+        await tx.packagingRequest.updateMany({
+          where: { id: requestId, version: expectedVersion },
+          data: { ...data, ...cleared, version: { increment: 1 } },
+        })
+      ).count !== 1
+    )
+      throw conflict();
+    await audit(
+      tx,
+      user,
+      "PACKAGING_REQUEST_UPDATED",
+      "PackagingRequest",
+      requestId,
+      {
+        height: current.height.toString(),
+        heightUnit: current.heightUnit,
+        weight: current.weight.toString(),
+        weightUnit: current.weightUnit,
+        standard: current.standard,
+        supplierId: current.supplierId,
+        status: current.status,
+      },
+      { ...fields, quoteCleared: resets && current.status === "QUOTED" },
+    );
+    return {
+      ok: true,
+      message:
+        resets && current.status === "QUOTED"
+          ? "Saved. The recorded price no longer applies and was cleared."
+          : "Packaging request saved.",
+    };
+  }
+  if (action === "recordPackagingQuote") {
+    const input = z
+      .object({
+        requestId: id,
+        expectedVersion: version,
+        unitPrice: decimal.refine(
+          (value) => /^\d{1,13}(\.\d{1,6})?$/.test(value),
+          "Enter a unit price.",
+        ),
+        setupCharge: decimal.refine(
+          (value) => /^\d{1,15}(\.\d{1,2})?$/.test(value),
+          "Enter a setup charge, or 0.",
+        ),
+        currency: z
+          .string()
+          .trim()
+          .toUpperCase()
+          .regex(/^[A-Z]{3}$/, "Use a three-letter currency code."),
+        leadTimeDays: z.number().int().min(0).max(3650),
+        validThrough: date,
+        quoteReference: required(2000),
+      })
+      .strict()
+      .parse(payload);
+    const request = await tx.packagingRequest.findUnique({
+      where: { id: input.requestId },
+      include: { bomItem: { include: { bom: true } } },
+    });
+    if (!request) throw new AppError("Packaging request not found.", 404);
+    ownBom(user, request.bomItem.bom);
+    if (input.validThrough < dateOnly(new Date()))
+      throw new AppError("This price has already expired.");
+    if (
+      (
+        await tx.packagingRequest.updateMany({
+          where: { id: request.id, version: input.expectedVersion },
+          data: {
+            status: "QUOTED",
+            unitPrice: input.unitPrice,
+            setupCharge: input.setupCharge,
+            currency: input.currency,
+            leadTimeDays: input.leadTimeDays,
+            quoteValidThrough: asDate(input.validThrough),
+            quoteReference: input.quoteReference,
+            quotedAt: new Date(),
+            quotedById: user.id,
+            version: { increment: 1 },
+          },
+        })
+      ).count !== 1
+    )
+      throw conflict();
+    await audit(
+      tx,
+      user,
+      "PACKAGING_QUOTE_RECORDED",
+      "PackagingRequest",
+      request.id,
+      undefined,
+      input,
+    );
+    return { ok: true, message: "Packaging price recorded." };
+  }
+  if (action === "exportPackagingRequests") {
+    const input = z
+      .object({
+        requestIds: z.array(id).min(1).max(500),
+        sha256: z.string().regex(/^[a-f0-9]{64}$/),
+      })
+      .strict()
+      .parse(payload);
+    const requests = await tx.packagingRequest.findMany({
+      where: { id: { in: input.requestIds } },
+      include: { bomItem: { include: { bom: { include: { proposal: true } } } } },
+    });
+    if (requests.length !== new Set(input.requestIds).size)
+      throw new AppError("A packaging request was removed. Reload and try again.", 409);
+    for (const request of requests) {
+      ownBom(user, request.bomItem.bom);
+      if (!request.bomItem.bom.proposal.packagingRequired)
+        throw new AppError(`${request.bomItem.bom.proposal.number} no longer needs packaging.`);
+      if (isPlaceholder(request.standard))
+        throw new AppError(`Add the packaging standard for ${request.bomItem.partNumber}.`);
+    }
+    const at = new Date();
+    await tx.packagingRequest.updateMany({
+      where: { id: { in: input.requestIds }, status: "REQUESTED" },
+      data: { status: "EXPORTED", exportedAt: at },
+    });
+    await tx.packagingRequest.updateMany({
+      where: { id: { in: input.requestIds } },
+      data: { exportedAt: at },
+    });
+    for (const request of requests)
+      await audit(tx, user, "PACKAGING_RFQ_EXPORTED", "PackagingRequest", request.id, undefined, {
+        sha256: input.sha256,
+        standard: request.standard,
+        supplierId: request.supplierId,
+      });
+    return {
+      ok: true,
+      message: `Exported ${requests.length} packaging request${requests.length === 1 ? "" : "s"}. Nothing was sent automatically.`,
+    };
+  }
+  if (action === "deletePackagingRequest") {
+    const input = z.object({ requestId: id, expectedVersion: version }).strict().parse(payload);
+    const request = await tx.packagingRequest.findUnique({
+      where: { id: input.requestId },
+      include: { bomItem: { include: { bom: true } } },
+    });
+    if (!request) throw new AppError("Packaging request not found.", 404);
+    ownBom(user, request.bomItem.bom);
+    if (
+      (
+        await tx.packagingRequest.deleteMany({
+          where: { id: request.id, version: input.expectedVersion },
+        })
+      ).count !== 1
+    )
+      throw conflict();
+    await audit(tx, user, "PACKAGING_REQUEST_DELETED", "PackagingRequest", request.id, {
+      partNumber: request.bomItem.partNumber,
+      standard: request.standard,
+      status: request.status,
+    });
+    return { ok: true, message: "Packaging request removed." };
   }
   if (action === "savePlanMethods") {
     const input = z

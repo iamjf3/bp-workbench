@@ -1,4 +1,9 @@
-import type { BomItem as DbItem, Quote as DbQuote, Supplier as DbSupplier } from "@prisma/client";
+import type {
+  BomItem as DbItem,
+  Prisma,
+  Quote as DbQuote,
+  Supplier as DbSupplier,
+} from "@prisma/client";
 import {
   ANALYSIS_METHODS,
   EXCLUSION_RESULTS,
@@ -8,6 +13,7 @@ import {
   type ExclusionResult,
   type SourcingBasis,
   type BomItem,
+  type PackagingRequest,
   type Quote,
   type Socioeconomic,
   type Supplier,
@@ -68,6 +74,42 @@ export function quoteDto(value: DbQuote): Quote {
     receivedAt: value.receivedAt.toISOString(),
     createdById: value.createdById,
     agreementId: value.agreementId,
+  };
+}
+type DbPackaging = Prisma.PackagingRequestGetPayload<{
+  include: { bomItem: { select: { bomId: true; bom: { select: { proposalId: true } } } } };
+}>;
+export const PACKAGING_INCLUDE = {
+  bomItem: { select: { bomId: true, bom: { select: { proposalId: true } } } },
+} as const;
+export function packagingDto(value: DbPackaging): PackagingRequest {
+  return {
+    id: value.id,
+    proposalId: value.bomItem.bom.proposalId,
+    bomId: value.bomItem.bomId,
+    bomItemId: value.bomItemId,
+    supplierId: value.supplierId,
+    height: value.height.toString(),
+    heightUnit: value.heightUnit === "CM" ? "CM" : "IN",
+    weight: value.weight.toString(),
+    weightUnit: value.weightUnit === "KG" ? "KG" : "LB",
+    standard: value.standard,
+    responseDueDate: dateOnly(value.responseDueDate),
+    requestedValidThrough: dateOnly(value.requestedValidThrough),
+    notes: value.notes,
+    status:
+      value.status === "QUOTED" ? "QUOTED" : value.status === "EXPORTED" ? "EXPORTED" : "REQUESTED",
+    exportedAt: value.exportedAt?.toISOString() ?? null,
+    unitPrice: value.unitPrice?.toString() ?? null,
+    setupCharge: value.setupCharge?.toFixed(2) ?? null,
+    currency: value.currency,
+    leadTimeDays: value.leadTimeDays,
+    quoteValidThrough: value.quoteValidThrough && dateOnly(value.quoteValidThrough),
+    quoteReference: value.quoteReference,
+    quotedAt: value.quotedAt?.toISOString() ?? null,
+    createdById: value.createdById,
+    version: value.version,
+    updatedAt: value.updatedAt.toISOString(),
   };
 }
 export function itemDto(

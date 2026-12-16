@@ -1,7 +1,15 @@
 import { Prisma, type User } from "@prisma/client";
 import { db } from "./db";
 import { AppError } from "./errors";
-import { dateOnly, itemDto, quoteDto, strings, supplierDto } from "./dto";
+import {
+  PACKAGING_INCLUDE,
+  dateOnly,
+  itemDto,
+  packagingDto,
+  quoteDto,
+  strings,
+  supplierDto,
+} from "./dto";
 import { publicUser } from "./auth";
 import { deriveBomMetrics } from "@/domain/commercial";
 import type { Bom, Proposal, Quote, Supplier, Workspace } from "@/shared/contracts";
@@ -43,6 +51,7 @@ type ProposalRecord = Omit<ProposalRow, "boms"> & {
   pricingAsOf: Date | null;
   submittedOn: Date | null;
   submissionReference: string;
+  packagingRequired: boolean;
 };
 type BomRecord = Prisma.BomGetPayload<{ include: { items: true } }>;
 
@@ -73,6 +82,7 @@ export function proposalDto(value: ProposalRecord, boms: BomRecord[], catalog: C
     pricingAsOf: value.pricingAsOf && dateOnly(value.pricingAsOf),
     submittedOn: value.submittedOn && dateOnly(value.submittedOn),
     submissionReference: value.submissionReference,
+    packagingRequired: value.packagingRequired,
     createdAt: value.createdAt.toISOString(),
     updatedAt: value.updatedAt.toISOString(),
   };
@@ -163,6 +173,7 @@ export async function workspace(user: User): Promise<Workspace> {
         audit,
         catalog,
         groups,
+        packaging,
       ] = await Promise.all([
         tx.user.findMany({ where: { active: true }, orderBy: [{ role: "asc" }, { name: "asc" }] }),
         tx.contract.findMany({ orderBy: { number: "asc" }, take: 5001 }),
@@ -193,10 +204,16 @@ export async function workspace(user: User): Promise<Workspace> {
         }),
         loadCatalog(tx),
         tx.commodityGroup.findMany({ orderBy: [{ position: "asc" }, { name: "asc" }] }),
+        tx.packagingRequest.findMany({
+          include: PACKAGING_INCLUDE,
+          orderBy: { createdAt: "asc" },
+          take: 10001,
+        }),
       ]);
       if (
         [contracts, proposals, boms, suppliers, rfqs].some((rows) => rows.length > 5000) ||
         quotes.length > 10000 ||
+        packaging.length > 10000 ||
         reviews.length > 10000 ||
         boms.reduce((total, bom) => total + bom.items.length, 0) > 20000
       )
@@ -238,6 +255,7 @@ export async function workspace(user: User): Promise<Workspace> {
           })),
         boms: boms.map((value) => bomDto(value, quoteRows, supplierRows)),
         suppliers: supplierRows,
+        packaging: packaging.map(packagingDto),
         commodityGroups: groups.map((value) => ({
           id: value.id,
           name: value.name,

@@ -1,5 +1,6 @@
 "use client";
 
+import { SlideGroup } from "./motion";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { AuditSnapshot } from "@/shared/audit";
 import type { Proposal } from "@/shared/contracts";
@@ -203,7 +204,7 @@ export function AuditExportPanel({ proposal, changes }: { proposal: Proposal; ch
             </div>
           </header>
           <div className="panel-body audit-filters">
-            <div className="segmented" role="group" aria-label="Show findings">
+            <SlideGroup active={view} className="segmented" role="group" aria-label="Show findings">
               <button
                 type="button"
                 aria-pressed={view === "grouped"}
@@ -220,7 +221,7 @@ export function AuditExportPanel({ proposal, changes }: { proposal: Proposal; ch
               >
                 Every finding
               </button>
-            </div>
+            </SlideGroup>
             <Field label="Severity">
               <select
                 value={severity}
