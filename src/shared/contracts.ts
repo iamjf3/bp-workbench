@@ -256,27 +256,54 @@ export type Workspace = {
   /** Changes whenever anyone saves anything; compare with GET /api/changes to stay current. */
   changes: string;
 };
-export const HEIGHT_UNITS = ["IN", "CM"] as const;
+export const DIMENSION_UNITS = ["IN", "CM"] as const;
 export const WEIGHT_UNITS = ["LB", "KG"] as const;
-/** A packaging quote request for one delivered item, and the supplier's response once recorded. */
+/** What we can give the packaging company for a part. */
+export const PACKAGING_BASES = ["DIMENSIONS", "PART_NUMBER_ONLY"] as const;
+/** Ways the team gets dimensions the packaging company asked for. */
+export const FOLLOW_UP_METHODS = [
+  "SUPPLIER_PUSHBACK",
+  "CONTACTED_ENGINEERING",
+  "CHECKED_DRAWING",
+  "MEASURED_PART",
+  "ASKED_CUSTOMER",
+  "OTHER",
+] as const;
+export type FollowUp = {
+  at: string;
+  by: string;
+  method: (typeof FOLLOW_UP_METHODS)[number];
+  note: string;
+};
+export type TierPrice = { quantity: string; unitPrice: string };
+/**
+ * A packaging quote request for one delivered part on a proposal. It covers every BOM's quantity,
+ * so the proposal's packaging goes out once.
+ */
 export type PackagingRequest = {
   id: string;
   proposalId: string;
-  bomId: string;
-  bomItemId: string;
+  partNumber: string;
+  revision: string;
   supplierId: string;
-  height: string;
-  heightUnit: (typeof HEIGHT_UNITS)[number];
-  weight: string;
+  basis: (typeof PACKAGING_BASES)[number];
+  length: string | null;
+  width: string | null;
+  height: string | null;
+  dimensionUnit: (typeof DIMENSION_UNITS)[number];
+  weight: string | null;
   weightUnit: (typeof WEIGHT_UNITS)[number];
+  dimensionsSource: string;
   /** The packaging standard to quote to, such as a named specification or "the highest standard". */
   standard: string;
   responseDueDate: string;
   requestedValidThrough: string;
   notes: string;
-  status: "REQUESTED" | "EXPORTED" | "QUOTED";
+  status: "REQUESTED" | "EXPORTED" | "NEEDS_DIMENSIONS" | "QUOTED";
   exportedAt: string | null;
-  unitPrice: string | null;
+  pushbackNote: string;
+  followUps: FollowUp[];
+  tierPrices: TierPrice[];
   setupCharge: string | null;
   currency: string | null;
   leadTimeDays: number | null;

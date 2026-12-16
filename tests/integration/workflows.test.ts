@@ -902,25 +902,53 @@ describe("trusted B&P service workflows", () => {
     expect(snapshot.audit).toEqual([]);
   });
 
-  it("requires the packaging toggle and a packaging standard, and clears a price when the request changes", async () => {
-    const { proposalId, itemId } = await scenario();
+  it("sends packaging once per proposal with every BOM quantity, and tracks pushback", async () => {
+    const { proposalId, bomId, partNumber } = await scenario();
+    // A second quantity scenario with the same delivered part.
+    const secondBom = await idAction(
+      context.analyst,
+      "createBom",
+      {
+        proposalId,
+        number: `${context.tag}-B2-${randomUUID().slice(0, 6)}`,
+        name: "Full rate",
+        quantity: "50",
+      },
+      "bomId",
+    );
+    await addItem(context.analyst, secondBom, { partNumber, quantity: "50" });
     const supplierId = await eligibleSupplier("PACK");
     const request = {
-      bomItemId: itemId,
-      height: "12.5",
-      heightUnit: "IN",
-      weight: "4",
+      proposalId,
+      partNumber,
+      revision: "AA",
+      basis: "PART_NUMBER_ONLY",
+      dimensionUnit: "IN",
       weightUnit: "LB",
       standard: "Please quote to the highest packaging standard you offer.",
       responseDueDate: futureDate(7),
       requestedValidThrough: futureDate(90),
     };
+    const version = async () =>
+      (await db.proposal.findUniqueOrThrow({ where: { id: proposalId } })).version;
+    const setRequired = async (packagingRequired: boolean) =>
+      action(context.analyst, "updateProposal", {
+        proposalId,
+        expectedVersion: await version(),
+        packagingRequired,
+      });
     await expect(action(context.analyst, "savePackagingRequest", request)).rejects.toThrow(
       /Packaging needed/,
     );
-    // One packaging company, chosen by a manager.
+    // The proposal can turn packaging off and on at any point.
+    await setRequired(true);
+    await setRequired(false);
+    await setRequired(true);
     const current =
       (await db.supplier.findFirst({ where: { packagingCompany: true } }))?.id ?? null;
+    await expect(action(context.analyst, "savePackagingRequest", request)).rejects.toThrow(
+      /packaging company/,
+    );
     await expect(
       action(context.analyst, "setPackagingCompany", { supplierId, expectedCurrentId: current }),
     ).rejects.toThrow();
@@ -929,46 +957,102 @@ describe("trusted B&P service workflows", () => {
       expectedCurrentId: current,
     });
     expect(await db.supplier.count({ where: { packagingCompany: true } })).toBe(1);
-    const version = async () =>
-      (await db.proposal.findUniqueOrThrow({ where: { id: proposalId } })).version;
-    await action(context.analyst, "updateProposal", {
-      proposalId,
-      expectedVersion: await version(),
-      packagingRequired: true,
-    });
-    expect(
-      (await db.proposal.findUniqueOrThrow({ where: { id: proposalId } })).packagingRequired,
-    ).toBe(true);
-    // The proposal can turn packaging off and on again at any point.
-    for (const packagingRequired of [false, true])
-      await action(context.analyst, "updateProposal", {
-        proposalId,
-        expectedVersion: await version(),
-        packagingRequired,
-      });
     // The standard is mandatory, and a placeholder doesn't count.
     for (const standard of ["", "  ", "TBD", "n/a"])
       await expect(
         action(context.analyst, "savePackagingRequest", { ...request, standard }),
       ).rejects.toThrow();
+    // Dimensions: all three together, and something must be given unless it's part number only.
     await expect(
-      action(context.analyst, "savePackagingRequest", { ...request, height: "0" }),
-    ).rejects.toThrow(/height/);
-    await expect(action(context.peer, "savePackagingRequest", request)).rejects.toThrow(
-      /Claim this BOM/,
+      action(context.analyst, "savePackagingRequest", { ...request, basis: "DIMENSIONS" }),
+    ).rejects.toThrow(/dimensions, the weight/);
+    await expect(
+      action(context.analyst, "savePackagingRequest", {
+        ...request,
+        basis: "DIMENSIONS",
+        length: "10",
+        height: "4",
+      }),
+    ).rejects.toThrow(/length, width and height together/);
+    await expect(
+      action(context.analyst, "savePackagingRequest", { ...request, partNumber: "NOT-ON-BOM" }),
+    ).rejects.toThrow(/delivered item/);
+    await expect(action(context.peer, "savePackagingRequest", request)).rejects.toThrow(/owner/);
+    // Part number only: no measurements are kept even if sent.
+    const requestId = await idAction(
+      context.analyst,
+      "savePackagingRequest",
+      { ...request, weight: "5" },
+      "requestId",
     );
-    const requestId = await idAction(context.analyst, "savePackagingRequest", request, "requestId");
+    let row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
+    expect([row.basis, row.weight]).toEqual(["PART_NUMBER_ONLY", null]);
     await expect(action(context.analyst, "savePackagingRequest", request)).rejects.toThrow(
       /already/,
     );
+    // One export for the whole proposal.
     const sha256 = "a".repeat(64);
-    await action(context.analyst, "exportPackagingRequests", { requestIds: [requestId], sha256 });
-    let row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
+    await action(context.analyst, "exportPackagingRequests", {
+      proposalId,
+      requestIds: [requestId],
+      sha256,
+    });
+    row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
     expect(row.status).toBe("EXPORTED");
+    // The packaging company pushes back; the team follows up with engineering.
+    await action(context.analyst, "logPackagingFollowUp", {
+      requestId,
+      expectedVersion: row.version,
+      method: "SUPPLIER_PUSHBACK",
+      note: "No history for this part; need dimensions.",
+    });
+    row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
+    expect([row.status, row.pushbackNote]).toEqual([
+      "NEEDS_DIMENSIONS",
+      "No history for this part; need dimensions.",
+    ]);
+    await action(context.analyst, "logPackagingFollowUp", {
+      requestId,
+      expectedVersion: row.version,
+      method: "CONTACTED_ENGINEERING",
+      note: "Asked design engineering for the envelope drawing.",
+    });
+    // Re-exporting while waiting keeps it marked.
+    await action(context.analyst, "exportPackagingRequests", {
+      proposalId,
+      requestIds: [requestId],
+      sha256,
+    });
+    row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
+    expect(row.status).toBe("NEEDS_DIMENSIONS");
+    // Dimensions arrive: entering them makes it ready to send again.
+    await action(context.analyst, "savePackagingRequest", {
+      ...request,
+      requestId,
+      expectedVersion: row.version,
+      basis: "DIMENSIONS",
+      length: "24",
+      width: "18",
+      height: "12.5",
+      weight: "42",
+      dimensionsSource: "Engineering",
+    });
+    row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
+    expect([
+      row.status,
+      row.length?.toString(),
+      row.width?.toString(),
+      row.height?.toString(),
+    ]).toEqual(["REQUESTED", "24", "18", "12.5"]);
+    expect((row.followUps as unknown[]).length).toBe(2);
+    // Prices for each quantity.
     await action(context.analyst, "recordPackagingQuote", {
       requestId,
       expectedVersion: row.version,
-      unitPrice: "3.25",
+      tierPrices: [
+        { quantity: "10", unitPrice: "3.25" },
+        { quantity: "50", unitPrice: "2.5" },
+      ],
       setupCharge: "40",
       currency: "usd",
       leadTimeDays: 10,
@@ -976,20 +1060,14 @@ describe("trusted B&P service workflows", () => {
       quoteReference: "Synthetic packaging quote PQ-1",
     });
     row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
-    expect([row.status, row.currency, row.unitPrice?.toString()]).toEqual([
+    expect([row.status, row.currency, row.tierPrices]).toEqual([
       "QUOTED",
       "USD",
-      "3.25",
+      [
+        { quantity: "10", unitPrice: "3.25" },
+        { quantity: "50", unitPrice: "2.5" },
+      ],
     ]);
-    // Same request, new notes: the price stays.
-    await action(context.analyst, "savePackagingRequest", {
-      ...request,
-      requestId,
-      expectedVersion: row.version,
-      notes: "Ship flat",
-    });
-    row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
-    expect(row.status).toBe("QUOTED");
     // A stale form is refused instead of overwriting.
     await expect(
       action(context.analyst, "savePackagingRequest", {
@@ -998,31 +1076,31 @@ describe("trusted B&P service workflows", () => {
         expectedVersion: row.version - 1,
       }),
     ).rejects.toThrow();
-    // A different standard answers a different question, so the old price goes.
+    // A different standard is a different question, so the old price goes.
     await action(context.analyst, "savePackagingRequest", {
       ...request,
       requestId,
       expectedVersion: row.version,
+      basis: "DIMENSIONS",
+      length: "24",
+      width: "18",
+      height: "12.5",
+      weight: "42",
       standard: "Quote to MIL-STD-2073-1, method 41.",
     });
     row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
-    expect([row.status, row.unitPrice, row.quoteReference]).toEqual(["REQUESTED", null, ""]);
-    expect(row.supplierId).toBe(supplierId);
-    // Turning packaging off keeps the request; turning it back on brings it back.
-    await action(context.analyst, "updateProposal", {
-      proposalId,
-      expectedVersion: await version(),
-      packagingRequired: false,
-    });
+    expect([row.status, row.tierPrices, row.quoteReference]).toEqual(["REQUESTED", null, ""]);
+    // Turning packaging off keeps the request and stops exports.
+    await setRequired(false);
     await expect(
-      action(context.analyst, "exportPackagingRequests", { requestIds: [requestId], sha256 }),
+      action(context.analyst, "exportPackagingRequests", {
+        proposalId,
+        requestIds: [requestId],
+        sha256,
+      }),
     ).rejects.toThrow(/no longer needs packaging/);
     expect(await db.packagingRequest.count({ where: { id: requestId } })).toBe(1);
-    await action(context.analyst, "updateProposal", {
-      proposalId,
-      expectedVersion: await version(),
-      packagingRequired: true,
-    });
+    await setRequired(true);
     // A new packaging company takes over requests that aren't priced yet.
     const other = await eligibleSupplier("PACK2");
     await action(context.manager, "setPackagingCompany", {
@@ -1031,11 +1109,20 @@ describe("trusted B&P service workflows", () => {
     });
     row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
     expect([row.supplierId, row.status]).toEqual([other, "REQUESTED"]);
-    expect(await db.supplier.count({ where: { packagingCompany: true } })).toBe(1);
-    // A form opened before the change is refused.
     await expect(
       action(context.manager, "setPackagingCompany", { supplierId, expectedCurrentId: supplierId }),
     ).rejects.toThrow();
+    const loaded = await workspace(context.analyst);
+    expect(loaded.packaging.find((entry) => entry.id === requestId)).toMatchObject({
+      proposalId,
+      partNumber,
+      length: "24",
+      followUps: [
+        { method: "SUPPLIER_PUSHBACK", by: context.analyst.name },
+        { method: "CONTACTED_ENGINEERING" },
+      ],
+    });
+    expect(bomId).toBeTruthy();
     const actions = (
       await db.auditEntry.findMany({
         where: { entityId: requestId },
@@ -1044,9 +1131,10 @@ describe("trusted B&P service workflows", () => {
     ).map((entry) => entry.action);
     expect(actions).toEqual([
       "PACKAGING_REQUESTED",
-      "PACKAGING_RFQ_EXPORTED",
-      "PACKAGING_QUOTE_RECORDED",
+      "PACKAGING_PUSHBACK",
+      "PACKAGING_FOLLOW_UP",
       "PACKAGING_REQUEST_UPDATED",
+      "PACKAGING_QUOTE_RECORDED",
       "PACKAGING_REQUEST_UPDATED",
     ]);
     if (current)
@@ -1054,12 +1142,5 @@ describe("trusted B&P service workflows", () => {
         supplierId: current,
         expectedCurrentId: other,
       });
-    const loaded = await workspace(context.analyst);
-    expect(loaded.packaging.find((entry) => entry.id === requestId)).toMatchObject({
-      proposalId,
-      standard: "Quote to MIL-STD-2073-1, method 41.",
-      height: "12.5",
-      heightUnit: "IN",
-    });
   });
 });

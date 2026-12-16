@@ -44,12 +44,13 @@ The proposal tracker is part of the workbench, and both use one record per propo
   ZIP with a manifest of SHA-256 digests. See the README.
 - A Packaging needed switch on each proposal (in the proposal header, the Packaging tab and
   Edit details). It can be turned off at any stage; entries are kept. When it is on, the
-  Packaging tab takes each delivered item's height, weight, units and the packaging standard
-  to quote to. Packaging is quoted with one company, which a manager chooses on that tab. The standard is required:
-  a named specification or an instruction such as "quote to the highest standard". Requests
-  export as a CSV (nothing is emailed), packaging prices are recorded separately from part
-  prices, and changing an item's size, weight or standard clears a price recorded for the old
-  request.
+  Packaging tab lists every delivered part across all of the proposal's BOMs with each BOM's
+  quantity, and one CSV export sends the whole proposal (nothing is emailed). Each part takes
+  length × width × height and weight, or Part number only when the packaging company quotes from
+  its history, and a required packaging standard. Pushback and each follow-up step (engineering,
+  drawing, measuring) are logged on the request. Packaging is quoted with one company, chosen by a
+  manager, with a unit price per quantity, totaled per BOM. Changing the size, weight, basis or
+  standard clears a price recorded for the old request.
 - The proposal owner is no longer notified of their own edits to proposal details.
 - The tracker's sliding selection on the workbench's tabs and segmented buttons, its switch
   for on/off settings, a press effect on every button, and a short exit animation when a
@@ -63,7 +64,9 @@ The proposal tracker is part of the workbench, and both use one record per propo
 Run `npm ci`, `npm run db:generate` and `npm run db:migrate`. The migrations keep existing
 proposals. The small business and audit fields start empty, so existing BOMs will show
 findings until their dates, price analysis and supplier status are filled in. Packaging
-starts off for every existing proposal. Their kickoff date is set to the day they were created, completed ones get the day
+starts off for every existing proposal. Packaging requests saved by an earlier build of this
+release are moved to one request per part per proposal; where two BOMs had one for the same part,
+the latest is kept. Their kickoff date is set to the day they were created, completed ones get the day
 they were last updated, and their type is Production; correct these on the tracker if needed.
 Proposal numbers are no longer unique in the database, because imported history can repeat a
 number for each refresh. The server still refuses a new proposal whose number is in use.
@@ -77,7 +80,7 @@ Local macOS environment with PostgreSQL 16.13 and made-up records only:
   served locally by wrangler, including two signed-in people editing the same proposal at once,
   along with TypeScript, ESLint and formatting checks.
 - The migration was applied to a database that already held proposals.
-- After the packaging change: 51 unit tests, 28 real-PostgreSQL service tests and the 14
+- After the packaging change: 54 unit tests, 28 real-PostgreSQL service tests and the 14
   Chromium browser tests against a Node production build passed. The Workers build was not
   re-run for this change.
 - The small business plan and audit package were checked on a made-up 2,500-line BOM: the

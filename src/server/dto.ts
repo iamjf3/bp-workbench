@@ -13,7 +13,13 @@ import {
   type ExclusionResult,
   type SourcingBasis,
   type BomItem,
+  DIMENSION_UNITS,
+  FOLLOW_UP_METHODS,
+  PACKAGING_BASES,
+  WEIGHT_UNITS,
+  type FollowUp,
   type PackagingRequest,
+  type TierPrice,
   type Quote,
   type Socioeconomic,
   type Supplier,
@@ -77,31 +83,58 @@ export function quoteDto(value: DbQuote): Quote {
     agreementId: value.agreementId,
   };
 }
-type DbPackaging = Prisma.PackagingRequestGetPayload<{
-  include: { bomItem: { select: { bomId: true; bom: { select: { proposalId: true } } } } };
-}>;
-export const PACKAGING_INCLUDE = {
-  bomItem: { select: { bomId: true, bom: { select: { proposalId: true } } } },
-} as const;
+type DbPackaging = Prisma.PackagingRequestGetPayload<object>;
+const STATUSES = ["REQUESTED", "EXPORTED", "NEEDS_DIMENSIONS", "QUOTED"] as const;
+function pick<T extends string>(values: readonly T[], value: unknown, fallback: T): T {
+  return values.includes(value as T) ? (value as T) : fallback;
+}
+function followUps(value: unknown): FollowUp[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) =>
+    entry && typeof entry === "object"
+      ? [
+          {
+            at: String((entry as FollowUp).at ?? ""),
+            by: String((entry as FollowUp).by ?? ""),
+            method: pick(FOLLOW_UP_METHODS, (entry as FollowUp).method, "OTHER"),
+            note: String((entry as FollowUp).note ?? ""),
+          },
+        ]
+      : [],
+  );
+}
+function tierPrices(value: unknown): TierPrice[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) =>
+    entry && typeof entry === "object" && "quantity" in entry && "unitPrice" in entry
+      ? [{ quantity: String(entry.quantity), unitPrice: String(entry.unitPrice) }]
+      : [],
+  );
+}
 export function packagingDto(value: DbPackaging): PackagingRequest {
   return {
     id: value.id,
-    proposalId: value.bomItem.bom.proposalId,
-    bomId: value.bomItem.bomId,
-    bomItemId: value.bomItemId,
+    proposalId: value.proposalId,
+    partNumber: value.partNumber,
+    revision: value.revision,
     supplierId: value.supplierId,
-    height: value.height.toString(),
-    heightUnit: value.heightUnit === "CM" ? "CM" : "IN",
-    weight: value.weight.toString(),
-    weightUnit: value.weightUnit === "KG" ? "KG" : "LB",
+    basis: pick(PACKAGING_BASES, value.basis, "DIMENSIONS"),
+    length: value.length?.toString() ?? null,
+    width: value.width?.toString() ?? null,
+    height: value.height?.toString() ?? null,
+    dimensionUnit: pick(DIMENSION_UNITS, value.dimensionUnit, "IN"),
+    weight: value.weight?.toString() ?? null,
+    weightUnit: pick(WEIGHT_UNITS, value.weightUnit, "LB"),
+    dimensionsSource: value.dimensionsSource,
     standard: value.standard,
     responseDueDate: dateOnly(value.responseDueDate),
     requestedValidThrough: dateOnly(value.requestedValidThrough),
     notes: value.notes,
-    status:
-      value.status === "QUOTED" ? "QUOTED" : value.status === "EXPORTED" ? "EXPORTED" : "REQUESTED",
+    status: pick(STATUSES, value.status, "REQUESTED"),
     exportedAt: value.exportedAt?.toISOString() ?? null,
-    unitPrice: value.unitPrice?.toString() ?? null,
+    pushbackNote: value.pushbackNote,
+    followUps: followUps(value.followUps),
+    tierPrices: tierPrices(value.tierPrices),
     setupCharge: value.setupCharge?.toFixed(2) ?? null,
     currency: value.currency,
     leadTimeDays: value.leadTimeDays,

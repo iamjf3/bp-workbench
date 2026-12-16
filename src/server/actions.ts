@@ -1,10 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { Bom, Prisma, User } from "@prisma/client";
+import { Prisma, type Bom, type User } from "@prisma/client";
 import { z } from "zod";
 import {
   ANALYSIS_METHODS,
   EXCLUSION_RESULTS,
-  HEIGHT_UNITS,
+  DIMENSION_UNITS,
+  FOLLOW_UP_METHODS,
+  PACKAGING_BASES,
   SOCIOECONOMIC,
   WEIGHT_UNITS,
   SOURCING_BASES,
@@ -185,6 +187,21 @@ const statusOf = (supplier: {
   exclusionReference: supplier.exclusionReference,
 });
 
+/** Packaging is the proposal's: its owner, a manager or anyone assigned one of its BOMs. */
+function canPackage(
+  user: User,
+  proposal: { ownerId: string | null; boms: { assigneeId: string | null }[] },
+) {
+  if (
+    user.role !== "MANAGER" &&
+    proposal.ownerId !== user.id &&
+    !proposal.boms.some((bom) => bom.assigneeId === user.id)
+  )
+    throw new AppError(
+      "Only the proposal owner, a manager or a BOM owner on it can change packaging.",
+      403,
+    );
+}
 function ownBom(user: User, bom: Pick<Bom, "assigneeId">) {
   if (user.role !== "MANAGER" && bom.assigneeId !== user.id)
     throw new AppError("Claim this BOM before editing it, or ask a manager to reassign it.", 403);
@@ -900,21 +917,32 @@ async function execute(
     };
   }
   if (action === "savePackagingRequest") {
-    const measure = (max: number, message: string) =>
-      decimal.refine(
-        (value) => /^\d{1,9}(\.\d{1,3})?$/.test(value) && Number(value) > 0 && Number(value) <= max,
-        message,
-      );
+    const measure = (max: number, what: string) =>
+      decimal
+        .refine(
+          (value) =>
+            /^\d{1,9}(\.\d{1,3})?$/.test(value) && Number(value) > 0 && Number(value) <= max,
+          `Enter a ${what} greater than zero, with up to three decimals.`,
+        )
+        .nullable()
+        .optional()
+        .transform((value) => value ?? null);
     const input = z
       .object({
         requestId: id.optional(),
         expectedVersion: version.optional(),
-        bomItemId: id,
-        height: measure(100000, "Enter a height greater than zero, with up to three decimals."),
-        heightUnit: z.enum(HEIGHT_UNITS),
-        weight: measure(1000000, "Enter a weight greater than zero, with up to three decimals."),
+        proposalId: id,
+        partNumber: required(120).transform((value) => value.toUpperCase()),
+        revision: required(10).transform((value) => value.toUpperCase()),
+        basis: z.enum(PACKAGING_BASES),
+        length: measure(100000, "length"),
+        width: measure(100000, "width"),
+        height: measure(100000, "height"),
+        dimensionUnit: z.enum(DIMENSION_UNITS),
+        weight: measure(1000000, "weight"),
         weightUnit: z.enum(WEIGHT_UNITS),
-        // Required: the supplier must know what to quote to.
+        dimensionsSource: text(200).default(""),
+        // Required: the packaging company must know what to quote to.
         standard: required(1000)
           .min(3, "Say which packaging standard to quote to.")
           .refine((value) => !isPlaceholder(value), "Say which packaging standard to quote to."),
@@ -928,55 +956,96 @@ async function execute(
         (value) => value.requestedValidThrough >= value.responseDueDate,
         "Validity must run at least to the response date.",
       )
+      .refine((value) => {
+        const given = [value.length, value.width, value.height].filter(Boolean).length;
+        return given === 0 || given === 3;
+      }, "Enter length, width and height together, or leave all three blank.")
+      .refine(
+        (value) => value.basis === "PART_NUMBER_ONLY" || value.height || value.weight,
+        "Enter the dimensions, the weight or both, or choose Part number only.",
+      )
       .parse(payload);
-    const item = await tx.bomItem.findUnique({
-      where: { id: input.bomItemId },
-      include: { bom: { include: { proposal: true } }, packaging: true },
+    const proposal = await tx.proposal.findUnique({
+      where: { id: input.proposalId },
+      include: { boms: { include: { items: { where: { parentId: null } } } } },
     });
-    if (!item) throw new AppError("BOM line not found.", 404);
-    ownBom(user, item.bom);
-    if (!item.bom.proposal.packagingRequired)
+    if (!proposal) throw new AppError("Proposal not found.", 404);
+    canPackage(user, proposal);
+    if (!proposal.packagingRequired)
       throw new AppError("Turn on Packaging needed for this proposal first.");
+    if (
+      !proposal.boms.some((bom) =>
+        bom.items.some(
+          (item) => item.partNumber === input.partNumber && item.revision === input.revision,
+        ),
+      )
+    )
+      throw new AppError("That part isn’t a delivered item on any BOM of this proposal.");
     // Every request goes to the one packaging company.
     const company = await tx.supplier.findFirst({ where: { packagingCompany: true } });
     if (!company) throw new AppError("A manager needs to choose the packaging company first.");
     if (company.eligibility !== "ELIGIBLE")
       throw new AppError(`${company.name} isn’t eligible right now. Ask a manager to check it.`);
-    const { requestId, expectedVersion, bomItemId, ...measures } = input;
-    const fields = { ...measures, supplierId: company.id };
+    const { requestId, expectedVersion, proposalId, partNumber, revision, ...measures } = input;
+    // Part number only sends no measurements.
+    const given =
+      measures.basis === "PART_NUMBER_ONLY"
+        ? {
+            ...measures,
+            length: null,
+            width: null,
+            height: null,
+            weight: null,
+            dimensionsSource: "",
+          }
+        : measures;
+    const fields = { ...given, supplierId: company.id };
     const data = {
       ...fields,
       responseDueDate: asDate(fields.responseDueDate),
       requestedValidThrough: asDate(fields.requestedValidThrough),
     };
+    const current = await tx.packagingRequest.findUnique({
+      where: { proposalId_partNumber_revision: { proposalId, partNumber, revision } },
+    });
     if (!requestId) {
-      if (item.packaging)
-        throw new AppError("This item already has a packaging request. Reload to see it.", 409);
+      if (current)
+        throw new AppError("This part already has a packaging request. Reload to see it.", 409);
       const created = await tx.packagingRequest.create({
-        data: { ...data, bomItemId, createdById: user.id },
+        data: { ...data, proposalId, partNumber, revision, createdById: user.id },
       });
-      await audit(tx, user, "PACKAGING_REQUESTED", "PackagingRequest", created.id, undefined, {
-        ...input,
-        partNumber: item.partNumber,
-      });
+      await audit(
+        tx,
+        user,
+        "PACKAGING_REQUESTED",
+        "PackagingRequest",
+        created.id,
+        undefined,
+        input,
+      );
       return { ok: true, message: "Packaging request saved.", data: { requestId: created.id } };
     }
-    const current = item.packaging;
     if (!current || current.id !== requestId)
       throw new AppError("Packaging request not found.", 404);
-    // A changed size, weight, standard or supplier makes any recorded price answer a different question.
+    const same = (a: Prisma.Decimal | null, b: string | null) =>
+      a === null ? b === null : b !== null && a.equals(b);
+    // New measurements, a new basis or standard, or a new company is a new question: the old price
+    // goes and the request needs sending again.
     const resets =
       current.supplierId !== fields.supplierId ||
+      current.basis !== fields.basis ||
       current.standard !== fields.standard ||
-      !current.height.equals(fields.height) ||
-      current.heightUnit !== fields.heightUnit ||
-      !current.weight.equals(fields.weight) ||
+      !same(current.length, fields.length) ||
+      !same(current.width, fields.width) ||
+      !same(current.height, fields.height) ||
+      current.dimensionUnit !== fields.dimensionUnit ||
+      !same(current.weight, fields.weight) ||
       current.weightUnit !== fields.weightUnit;
     const cleared = resets
       ? {
           status: "REQUESTED",
           exportedAt: null,
-          unitPrice: null,
+          tierPrices: Prisma.DbNull,
           setupCharge: null,
           currency: null,
           leadTimeDays: null,
@@ -1002,9 +1071,12 @@ async function execute(
       "PackagingRequest",
       requestId,
       {
-        height: current.height.toString(),
-        heightUnit: current.heightUnit,
-        weight: current.weight.toString(),
+        basis: current.basis,
+        length: current.length?.toString() ?? null,
+        width: current.width?.toString() ?? null,
+        height: current.height?.toString() ?? null,
+        dimensionUnit: current.dimensionUnit,
+        weight: current.weight?.toString() ?? null,
         weightUnit: current.weightUnit,
         standard: current.standard,
         supplierId: current.supplierId,
@@ -1012,12 +1084,66 @@ async function execute(
       },
       { ...fields, quoteCleared: resets && current.status === "QUOTED" },
     );
+    let message = "Packaging request saved.";
+    if (resets && current.status === "QUOTED")
+      message = "Saved. The recorded price no longer applies and was cleared.";
+    else if (resets && current.status !== "REQUESTED") message = "Saved. It’s ready to send again.";
+    return { ok: true, message };
+  }
+  if (action === "logPackagingFollowUp") {
+    const input = z
+      .object({
+        requestId: id,
+        expectedVersion: version,
+        method: z.enum(FOLLOW_UP_METHODS),
+        note: required(1000),
+      })
+      .strict()
+      .parse(payload);
+    const request = await tx.packagingRequest.findUnique({
+      where: { id: input.requestId },
+      include: { proposal: { include: { boms: true } } },
+    });
+    if (!request) throw new AppError("Packaging request not found.", 404);
+    canPackage(user, request.proposal);
+    const trail = Array.isArray(request.followUps) ? request.followUps : [];
+    if (trail.length >= 100) throw new AppError("This request already has 100 follow-ups.");
+    const pushback = input.method === "SUPPLIER_PUSHBACK";
+    if (pushback && request.status === "QUOTED")
+      throw new AppError("This part already has a price. Edit the request if it needs requoting.");
+    const entry = {
+      at: new Date().toISOString(),
+      by: user.name,
+      method: input.method,
+      note: input.note,
+    };
+    if (
+      (
+        await tx.packagingRequest.updateMany({
+          where: { id: request.id, version: input.expectedVersion },
+          data: {
+            followUps: [...trail, entry],
+            ...(pushback ? { status: "NEEDS_DIMENSIONS", pushbackNote: input.note } : {}),
+            version: { increment: 1 },
+          },
+        })
+      ).count !== 1
+    )
+      throw conflict();
+    await audit(
+      tx,
+      user,
+      pushback ? "PACKAGING_PUSHBACK" : "PACKAGING_FOLLOW_UP",
+      "PackagingRequest",
+      request.id,
+      undefined,
+      input,
+    );
     return {
       ok: true,
-      message:
-        resets && current.status === "QUOTED"
-          ? "Saved. The recorded price no longer applies and was cleared."
-          : "Packaging request saved.",
+      message: pushback
+        ? "Marked as needing dimensions. Log each step you take to get them."
+        : "Follow-up logged.",
     };
   }
   if (action === "setPackagingCompany") {
@@ -1074,10 +1200,24 @@ async function execute(
       .object({
         requestId: id,
         expectedVersion: version,
-        unitPrice: decimal.refine(
-          (value) => /^\d{1,13}(\.\d{1,6})?$/.test(value),
-          "Enter a unit price.",
-        ),
+        tierPrices: z
+          .array(
+            z
+              .object({
+                quantity: units,
+                unitPrice: decimal.refine(
+                  (value) => /^\d{1,13}(\.\d{1,6})?$/.test(value),
+                  "Enter each unit price, with up to six decimals.",
+                ),
+              })
+              .strict(),
+          )
+          .min(1, "Enter at least one unit price.")
+          .max(50)
+          .refine(
+            (rows) => new Set(rows.map((row) => row.quantity)).size === rows.length,
+            "Enter each quantity once.",
+          ),
         setupCharge: decimal.refine(
           (value) => /^\d{1,15}(\.\d{1,2})?$/.test(value),
           "Enter a setup charge, or 0.",
@@ -1095,10 +1235,10 @@ async function execute(
       .parse(payload);
     const request = await tx.packagingRequest.findUnique({
       where: { id: input.requestId },
-      include: { bomItem: { include: { bom: true } } },
+      include: { proposal: { include: { boms: true } } },
     });
     if (!request) throw new AppError("Packaging request not found.", 404);
-    ownBom(user, request.bomItem.bom);
+    canPackage(user, request.proposal);
     if (input.validThrough < dateOnly(new Date()))
       throw new AppError("This price has already expired.");
     if (
@@ -1107,7 +1247,7 @@ async function execute(
           where: { id: request.id, version: input.expectedVersion },
           data: {
             status: "QUOTED",
-            unitPrice: input.unitPrice,
+            tierPrices: input.tierPrices,
             setupCharge: input.setupCharge,
             currency: input.currency,
             leadTimeDays: input.leadTimeDays,
@@ -1135,55 +1275,64 @@ async function execute(
   if (action === "exportPackagingRequests") {
     const input = z
       .object({
-        requestIds: z.array(id).min(1).max(500),
+        proposalId: id,
+        requestIds: z.array(id).min(1).max(5000),
         sha256: z.string().regex(/^[a-f0-9]{64}$/),
       })
       .strict()
       .parse(payload);
+    const proposal = await tx.proposal.findUnique({
+      where: { id: input.proposalId },
+      include: { boms: true },
+    });
+    if (!proposal) throw new AppError("Proposal not found.", 404);
+    canPackage(user, proposal);
+    if (!proposal.packagingRequired)
+      throw new AppError(`${proposal.number} no longer needs packaging.`);
     const requests = await tx.packagingRequest.findMany({
-      where: { id: { in: input.requestIds } },
-      include: { bomItem: { include: { bom: { include: { proposal: true } } } } },
+      where: { id: { in: input.requestIds }, proposalId: proposal.id },
     });
     if (requests.length !== new Set(input.requestIds).size)
       throw new AppError("A packaging request was removed. Reload and try again.", 409);
-    for (const request of requests) {
-      ownBom(user, request.bomItem.bom);
-      if (!request.bomItem.bom.proposal.packagingRequired)
-        throw new AppError(`${request.bomItem.bom.proposal.number} no longer needs packaging.`);
-      if (isPlaceholder(request.standard))
-        throw new AppError(`Add the packaging standard for ${request.bomItem.partNumber}.`);
-    }
     const company = await tx.supplier.findFirst({ where: { packagingCompany: true } });
     if (!company || requests.some((request) => request.supplierId !== company.id))
       throw new AppError("The packaging company changed. Reload and export again.", 409);
+    for (const request of requests)
+      if (isPlaceholder(request.standard))
+        throw new AppError(`Add the packaging standard for ${request.partNumber}.`);
     const at = new Date();
+    // A request that was pushed back stays marked until its dimensions are entered.
     await tx.packagingRequest.updateMany({
       where: { id: { in: input.requestIds }, status: "REQUESTED" },
-      data: { status: "EXPORTED", exportedAt: at },
+      data: { status: "EXPORTED" },
     });
     await tx.packagingRequest.updateMany({
       where: { id: { in: input.requestIds } },
       data: { exportedAt: at },
     });
-    for (const request of requests)
-      await audit(tx, user, "PACKAGING_RFQ_EXPORTED", "PackagingRequest", request.id, undefined, {
-        sha256: input.sha256,
+    await audit(tx, user, "PACKAGING_RFQ_EXPORTED", "Proposal", proposal.id, undefined, {
+      sha256: input.sha256,
+      supplierId: company.id,
+      requests: requests.map((request) => ({
+        id: request.id,
+        partNumber: request.partNumber,
+        revision: request.revision,
         standard: request.standard,
-        supplierId: request.supplierId,
-      });
+      })),
+    });
     return {
       ok: true,
-      message: `Exported ${requests.length} packaging request${requests.length === 1 ? "" : "s"}. Nothing was sent automatically.`,
+      message: `Exported ${requests.length} part${requests.length === 1 ? "" : "s"} for ${company.name}. Nothing was sent automatically.`,
     };
   }
   if (action === "deletePackagingRequest") {
     const input = z.object({ requestId: id, expectedVersion: version }).strict().parse(payload);
     const request = await tx.packagingRequest.findUnique({
       where: { id: input.requestId },
-      include: { bomItem: { include: { bom: true } } },
+      include: { proposal: { include: { boms: true } } },
     });
     if (!request) throw new AppError("Packaging request not found.", 404);
-    ownBom(user, request.bomItem.bom);
+    canPackage(user, request.proposal);
     if (
       (
         await tx.packagingRequest.deleteMany({
@@ -1193,7 +1342,8 @@ async function execute(
     )
       throw conflict();
     await audit(tx, user, "PACKAGING_REQUEST_DELETED", "PackagingRequest", request.id, {
-      partNumber: request.bomItem.partNumber,
+      partNumber: request.partNumber,
+      revision: request.revision,
       standard: request.standard,
       status: request.status,
     });

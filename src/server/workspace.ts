@@ -1,15 +1,7 @@
 import { Prisma, type User } from "@prisma/client";
 import { db } from "./db";
 import { AppError } from "./errors";
-import {
-  PACKAGING_INCLUDE,
-  dateOnly,
-  itemDto,
-  packagingDto,
-  quoteDto,
-  strings,
-  supplierDto,
-} from "./dto";
+import { dateOnly, itemDto, packagingDto, quoteDto, strings, supplierDto } from "./dto";
 import { publicUser } from "./auth";
 import { deriveBomMetrics } from "@/domain/commercial";
 import type { Bom, Proposal, Quote, Supplier, Workspace } from "@/shared/contracts";
@@ -205,7 +197,6 @@ export async function workspace(user: User): Promise<Workspace> {
         loadCatalog(tx),
         tx.commodityGroup.findMany({ orderBy: [{ position: "asc" }, { name: "asc" }] }),
         tx.packagingRequest.findMany({
-          include: PACKAGING_INCLUDE,
           orderBy: { createdAt: "asc" },
           take: 10001,
         }),

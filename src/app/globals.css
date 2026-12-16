@@ -3463,3 +3463,65 @@ dialog.modal.is-closing::backdrop {
 .packaging-company small {
   color: var(--muted);
 }
+.packaging-table .check-cell {
+  width: 36px;
+}
+.quantity-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.quantity-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.followup-note,
+.tier-line {
+  display: block;
+  margin-top: 4px;
+}
+.followup-note {
+  color: var(--muted);
+  max-width: 220px;
+}
+.packaging-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 170px;
+}
+.packaging-totals {
+  display: grid;
+  gap: 4px;
+}
+.dimension-inputs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dimension-inputs input {
+  flex: 1;
+  min-width: 0;
+}
+.dimension-inputs select {
+  width: 76px;
+  flex: none;
+}
+.dimension-inputs > span {
+  color: var(--muted);
+}
+.field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-weight: 600;
+  font-size: var(--fs-sm);
+}
+.followup-trail {
+  margin: 14px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}

@@ -833,16 +833,7 @@ export function ProposalWorkspace(
           </section>
         )
       ) : null}
-      {page === "packaging" ? (
-        <PackagingPanel
-          data={data}
-          act={act}
-          proposal={proposal}
-          bom={bom}
-          boms={boms}
-          onSelectBom={onSelectBom}
-        />
-      ) : null}
+      {page === "packaging" ? <PackagingPanel data={data} act={act} proposal={proposal} /> : null}
       {page === "audit" ? <AuditExportPanel proposal={proposal} changes={data.changes} /> : null}
       {page === "details" ? (
         <section className="panel" id="page-details" role="tabpanel" aria-labelledby="tab-details">
