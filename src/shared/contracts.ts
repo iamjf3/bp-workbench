@@ -1,5 +1,26 @@
+/** What a person may do: approve, configure and manage people take MANAGER. */
 export type Role = "ANALYST" | "MANAGER";
-export type User = { id: string; name: string; email: string; role: Role };
+/**
+ * The views the app can show. A team role points at one; today everyone uses the B&P view. A new
+ * function such as program manager gets an entry here and a page of its own.
+ */
+export const VIEWS = { bp: "B&P workbench" } as const;
+export type ViewId = keyof typeof VIEWS;
+export const isViewId = (value: string): value is ViewId => Object.hasOwn(VIEWS, value);
+/** A person's function on the team (B&P, program manager…). It picks their view. */
+export type TeamRole = { id: string; name: string; view: string; active: boolean; order: number };
+export type User = {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  teamRoleId: string;
+  /** The team role's name, such as "B&P". */
+  teamRole: string;
+  view: string;
+};
+/** A person as a manager sees them on the People page, including those turned off. */
+export type Person = User & { active: boolean };
 export type Contract = { id: string; number: string; name: string; customer: string };
 export type Proposal = {
   id: string;
@@ -240,6 +261,11 @@ export type AuditEntry = {
 export type Workspace = {
   user: User;
   users: User[];
+  teamRoles: TeamRole[];
+  /** Everyone, including people turned off. Managers only; empty for others. */
+  people: Person[];
+  /** "choose": people pick themselves; "header": single sign-on names them. */
+  identityMode: "choose" | "header";
   contracts: Contract[];
   proposals: Proposal[];
   categories: Category[];

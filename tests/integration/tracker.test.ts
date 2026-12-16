@@ -151,7 +151,6 @@ beforeEach(async () => {
         email: `${tag.toLowerCase()}-${name.toLowerCase()}@example.invalid`,
         name: `${tag} ${name}`,
         role,
-        passwordHash: "INTEGRATION_TEST_NO_LOGIN",
       },
     });
   manager = await user("MANAGER", "Manager");

@@ -17,6 +17,7 @@ import {
   TeamPage,
 } from "./workspace-pages";
 import { WorkspaceDialogs, type DialogState } from "./workspace-dialogs";
+import { PeoplePage } from "./people";
 import { go, NAVIGATION, useLocation, type NavItem, type View } from "./navigation";
 import { BrandLockup, BrandMark, Icon } from "./ui";
 
@@ -190,7 +191,7 @@ export function Workbench() {
     }));
     if (response.status === 401) {
       router.replace("/login");
-      throw new Error("Your session has expired. Sign in again.");
+      throw new Error("Your session has ended. Choose who you are again.");
     }
     if (!response.ok || !result.ok) {
       if (response.status === 409) await reload();
@@ -252,11 +253,11 @@ export function Workbench() {
         method: "POST",
         credentials: "same-origin",
       });
-      if (!response.ok) throw new Error("Unable to sign out. Please try again.");
+      if (!response.ok) throw new Error("Unable to switch person. Please try again.");
       router.replace("/login");
       router.refresh();
     } catch (cause) {
-      setLoadError(cause instanceof Error ? cause.message : "Sign out failed.");
+      setLoadError(cause instanceof Error ? cause.message : "Switching person failed.");
     }
   }
   if (!data)
@@ -345,16 +346,21 @@ export function Workbench() {
             </span>
             <span>
               <strong>{data.user.name}</strong>
-              <small>{manager ? "B&P Manager" : "B&P Analyst"}</small>
+              <small>
+                {data.user.teamRole} {manager ? "Manager" : "Analyst"}
+              </small>
             </span>
-            <button
-              className="icon-button"
-              onClick={() => void logout()}
-              type="button"
-              aria-label="Sign out"
-            >
-              <Icon name="logout" size={18} />
-            </button>
+            {data.identityMode === "choose" ? (
+              <button
+                className="icon-button"
+                onClick={() => void logout()}
+                type="button"
+                aria-label="Switch person"
+                title="Switch person"
+              >
+                <Icon name="logout" size={18} />
+              </button>
+            ) : null}
           </div>
         </div>
       </header>
@@ -430,6 +436,7 @@ export function Workbench() {
           {view === "suppliers" ? <SuppliersPage {...props} /> : null}
           {view === "inbox" ? <InboxPage {...props} /> : null}
           {view === "team" && manager ? <TeamPage {...props} /> : null}
+          {view === "people" && manager ? <PeoplePage {...props} /> : null}
           <footer className="workspace-footer">
             <span>Proposal Workbench</span>
             <span>Clear ownership. Shared sourcing. Traceable decisions.</span>

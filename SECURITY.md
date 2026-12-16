@@ -18,11 +18,15 @@ no support SLA or guarantee of a security-response timeframe.
   Middleware and the frontend are not trusted permission boundaries.
 - Session tokens are opaque, stored as hashes server-side, expiring and
   revocable. Account status must be checked when using a session.
-- Mutating requests require same-origin/CSRF checks; login throttling must not be
-  assumed to prevent every credential attack.
+- Mutating requests require same-origin/CSRF checks.
+- Identity: `IDENTITY_MODE=choose` lets anyone who can reach the app act as anyone on the team
+  list. It is for sample data or a network that is already restricted, never a security
+  control. With real records use `IDENTITY_MODE=header` behind the organization's single sign-on,
+  which must strip any browser-sent copy of `IDENTITY_HEADER` and be the only way in.
 - Ownership, role, version conflicts, exact demand quantities, supplier audience
   and workflow transitions are validated on the server.
-- No default users/passwords or demo bypass. Provision accounts explicitly.
+- No passwords are stored and there are no default users. People are added explicitly by a
+  manager or the command line.
 - No email delivery, corporate connector or file-upload fallback in this release.
 - No source/bundle/config may contain database credentials, company data,
   supplier evidence, deployment identifiers or organization branding.

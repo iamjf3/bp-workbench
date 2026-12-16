@@ -33,7 +33,7 @@ export async function serializable<T>(run: (tx: Tx) => Promise<T>): Promise<T> {
 export async function currentAccount(tx: Tx, user: User): Promise<User> {
   const current = await tx.user.findUnique({ where: { id: user.id } });
   if (!current?.active || current.role !== user.role)
-    throw new AppError("Your account permissions changed. Sign in again.", 401);
+    throw new AppError("Your access changed. Choose who you are again.", 401);
   return current;
 }
 

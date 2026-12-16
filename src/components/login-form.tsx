@@ -1,35 +1,75 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { BrandLockup, Field, Icon, values } from "./ui";
+import { BrandLockup, Icon } from "./ui";
 
+type Choice = { id: string; name: string; role: "ANALYST" | "MANAGER"; teamRole: string };
+type Loaded =
+  | { state: "loading" }
+  | { state: "error"; message: string }
+  | { state: "ready"; mode: "choose" | "header"; people: Choice[] };
+
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .map((part) => part[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+
+/**
+ * Pick who you are. Single sign-on replaces this screen when the workbench is installed behind
+ * it (IDENTITY_MODE=header); until then there is no password.
+ */
 export function LoginForm() {
   const router = useRouter();
-  const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  async function login(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    fetch("/api/auth/people", { credentials: "same-origin", cache: "no-store" })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || "Unable to load the team list.");
+        if (live) setLoaded({ state: "ready", mode: result.mode, people: result.people });
+      })
+      .catch((cause) => {
+        if (live)
+          setLoaded({
+            state: "error",
+            message: cause instanceof Error ? cause.message : "Unable to reach the workspace.",
+          });
+      });
+    return () => {
+      live = false;
+    };
+  }, [attempt]);
+
+  async function choose(person: Choice) {
+    setBusy(person.id);
     setError("");
-    const input = values(event.currentTarget);
     try {
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ email: input.email, password: input.password }),
+        body: JSON.stringify({ userId: person.id }),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.message || "Unable to sign in. Please try again.");
+      if (!response.ok) throw new Error(result.message || "Unable to continue. Please try again.");
       router.replace("/");
       router.refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to reach the workspace.");
-      setBusy(false);
+      setBusy("");
     }
   }
+
   return (
     <main className="login-layout">
       <section className="login-story">
@@ -62,44 +102,85 @@ export function LoginForm() {
         <small>A self-hosted, open-source Bids &amp; Proposals workspace.</small>
       </section>
       <section className="login-panel">
-        <form onSubmit={login} className="login-form">
-          <BadgeText />
-          <h2>Welcome back</h2>
-          <p>Sign in with the account provisioned by your workspace administrator.</p>
-          <Field label="Work email">
-            <input
-              name="email"
-              type="email"
-              autoComplete="username"
-              required
-              autoFocus
-              placeholder="you@example.com"
-            />
-          </Field>
-          <Field label="Password">
-            <input name="password" type="password" autoComplete="current-password" required />
-          </Field>
-          {error ? (
-            <div className="notice error" role="alert">
-              {error}
-            </div>
-          ) : null}
-          <button type="submit" className="button primary full" disabled={busy}>
-            {busy ? "Signing in…" : "Sign in to your workspace"}
-            <Icon name="arrow" size={18} />
-          </button>
-          <div className="login-help">
-            <Icon name="shield" size={18} />
-            <span>
-              No public registration or default accounts. Ask your administrator if you need access.
-            </span>
-          </div>
-        </form>
+        <div className="login-form">
+          <span className="login-tag">BIDS &amp; PROPOSALS</span>
+          {loaded.state === "ready" && loaded.mode === "header" ? (
+            <>
+              <h2>You&apos;re not on the team list yet</h2>
+              <p>
+                Your organization&apos;s sign-in worked, but no one on the team list has your email.
+                Ask a workbench manager to add you on the People page.
+              </p>
+            </>
+          ) : (
+            <>
+              <h2>Who&apos;s working?</h2>
+              <p>Choose yourself to open the workbench.</p>
+              {loaded.state === "loading" ? <p role="status">Loading the team…</p> : null}
+              {loaded.state === "error" ? (
+                <div className="notice error" role="alert">
+                  {loaded.message}{" "}
+                  <button
+                    className="button secondary compact"
+                    type="button"
+                    onClick={() => {
+                      setLoaded({ state: "loading" });
+                      setAttempt((value) => value + 1);
+                    }}
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : null}
+              {loaded.state === "ready" && !loaded.people.length ? (
+                <div className="notice">
+                  No one is on the team list yet. Add the first manager with{" "}
+                  <code>npm run users:provision</code>.
+                </div>
+              ) : null}
+              {loaded.state === "ready" && loaded.people.length ? (
+                <ul className="person-choices" aria-label="Team members">
+                  {loaded.people.map((person) => (
+                    <li key={person.id}>
+                      <button
+                        type="button"
+                        className="person-choice"
+                        disabled={Boolean(busy)}
+                        aria-busy={busy === person.id}
+                        onClick={() => void choose(person)}
+                      >
+                        <span className="avatar" aria-hidden="true">
+                          {initials(person.name)}
+                        </span>
+                        <span className="person-choice-text">
+                          <strong>{person.name}</strong>
+                          <small>
+                            {person.teamRole} · {person.role === "MANAGER" ? "Manager" : "Analyst"}
+                          </small>
+                        </span>
+                        <Icon name="arrow" size={18} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {error ? (
+                <div className="notice error" role="alert">
+                  {error}
+                </div>
+              ) : null}
+              <div className="login-help">
+                <Icon name="shield" size={18} />
+                <span>
+                  There is no password in this version, so anyone who can open it can choose any
+                  name. Your organization&apos;s single sign-on replaces this screen when it&apos;s
+                  installed.
+                </span>
+              </div>
+            </>
+          )}
+        </div>
       </section>
     </main>
   );
-}
-
-function BadgeText() {
-  return <span className="login-tag">BIDS &amp; PROPOSALS</span>;
 }

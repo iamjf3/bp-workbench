@@ -38,6 +38,7 @@ import {
   refreshProposal,
 } from "./tracker/cards";
 import { removeCard } from "./tracker/ops";
+import { peopleAction } from "./people";
 import { isPlaceholder } from "@/domain/auditChecks";
 
 const text = (max = 200) => z.string().trim().max(max);
@@ -330,6 +331,8 @@ async function execute(
   action: string,
   payload: unknown,
 ): Promise<ActionResult> {
+  const people = await peopleAction(tx, user, action, payload);
+  if (people) return people;
   if (action === "createContract") {
     const input = z
       .object({ number: required(120), name: required(200), customer: required(200) })

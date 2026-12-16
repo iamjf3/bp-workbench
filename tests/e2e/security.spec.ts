@@ -2,38 +2,37 @@ import { createHash, randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import { requireTestDatabaseUrl } from "../../test-database.config";
-import { hashPassword } from "../../src/server/password";
 
 const databaseUrl = requireTestDatabaseUrl();
 const db = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
 const prefix = `security-e2e-${randomUUID()}`;
-const password = `Synthetic-E2E-Only-${randomUUID()}`;
 const origin = "http://127.0.0.1:3021";
 const emails = {
   analyst: `${prefix}-analyst@example.invalid`,
   ui: `${prefix}-ui@example.invalid`,
-  throttle: `${prefix}-throttle@example.invalid`,
   logout: `${prefix}-logout@example.invalid`,
   inactive: `${prefix}-inactive@example.invalid`,
 };
 const ids: string[] = [];
+const idOf: Record<string, string> = {};
 
+/** There are no passwords: a person is chosen from the team list (IDENTITY_MODE=choose). */
 async function signIn(request: APIRequestContext, email: string) {
   const result = await request.post("/api/auth/login", {
     headers: { Origin: origin },
-    data: { email, password },
+    data: { userId: idOf[email] },
   });
   expect(result.status(), await result.text()).toBe(200);
   return result;
 }
 
 test.beforeAll(async () => {
-  const passwordHash = await hashPassword(password);
   for (const [kind, email] of Object.entries(emails)) {
     const user = await db.user.create({
-      data: { email, name: `Security ${kind}`, role: "ANALYST", passwordHash },
+      data: { email, name: `${prefix} ${kind}`, role: "ANALYST" },
     });
     ids.push(user.id);
+    idOf[email] = user.id;
   }
 });
 
@@ -43,10 +42,6 @@ test.afterAll(async () => {
   await db.notification.deleteMany({ where: { userId: { in: ids } } });
   await db.session.deleteMany({ where: { userId: { in: ids } } });
   await db.user.deleteMany({ where: { id: { in: ids } } });
-  const keys = Object.values(emails).map((email) =>
-    createHash("sha256").update(`login:${email}`).digest("hex"),
-  );
-  await db.loginThrottle.deleteMany({ where: { key: { in: keys } } });
   await db.$disconnect();
 });
 
@@ -68,11 +63,11 @@ test("unauthenticated business routes fail closed", async ({ request }) => {
   expect(await db.contract.findUnique({ where: { number: prefix } })).toBeNull();
   const session = await request.get("/api/auth/session");
   expect(session.status()).toBe(200);
-  expect(await session.json()).toEqual({ user: null });
+  expect(await session.json()).toEqual({ mode: "choose", user: null });
 });
 
-test("missing and cross-site origins cannot sign in or mutate", async ({ request }) => {
-  const input = { email: emails.analyst, password };
+test("missing and cross-site origins cannot choose a person or mutate", async ({ request }) => {
+  const input = { userId: idOf[emails.analyst] };
   const missing = await request.post("/api/auth/login", { data: input });
   expect(missing.status()).toBe(403);
   const crossSite = await request.post("/api/auth/login", {
@@ -108,46 +103,31 @@ test("missing and cross-site origins cannot sign in or mutate", async ({ request
   expect(await db.contract.findUnique({ where: { number: `${prefix}-forbidden` } })).toBeNull();
 });
 
-test("login screen reports a bad password without opening the workspace", async ({ page }) => {
+test("choosing yourself from the team list opens the workspace", async ({ page }) => {
   await page.goto("/login");
-  await page.getByLabel("Work email").fill(emails.ui);
-  await page.getByLabel("Password", { exact: true }).fill("Synthetic-incorrect-password");
-  await page.getByRole("button", { name: "Sign in to your workspace" }).click();
-  await expect(
-    page.getByRole("alert").filter({ hasText: "Email or password is incorrect." }),
-  ).toHaveText("Email or password is incorrect.");
-  await expect(page).toHaveURL(/\/login$/);
-  const user = await db.user.findUniqueOrThrow({ where: { email: emails.ui } });
-  expect(await db.session.count({ where: { userId: user.id } })).toBe(0);
+  await expect(page.getByRole("heading", { name: "Who's working?" })).toBeVisible();
+  await expect(page.getByText(/no password in this version/)).toBeVisible();
+  await page.getByRole("button", { name: new RegExp(`${prefix} ui`) }).click();
+  await expect(page.getByRole("heading", { name: /Good to see you/ })).toBeVisible({
+    timeout: 30_000,
+  });
+  expect(await db.session.count({ where: { userId: idOf[emails.ui] } })).toBe(1);
 });
 
-test("login throttle is durably enforced per account across request contexts", async ({
-  playwright,
-  request,
-}) => {
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const result = await request.post("/api/auth/login", {
-      headers: { Origin: origin },
-      data: { email: emails.throttle, password: "Synthetic-wrong-password" },
-    });
-    expect(result.status(), `Attempt ${attempt + 1}`).toBe(401);
-  }
-  const key = createHash("sha256").update(`login:${emails.throttle}`).digest("hex");
-  const bucket = await db.loginThrottle.findUniqueOrThrow({ where: { key } });
-  expect(bucket.count).toBe(10);
-  expect(bucket.resetAt.getTime()).toBeGreaterThan(Date.now());
-  expect(bucket.resetAt.getTime()).toBeLessThanOrEqual(Date.now() + 15 * 60_000);
-  const separate = await playwright.request.newContext({ baseURL: origin });
+test("the team list shows active people without their emails", async ({ request }) => {
+  await db.user.update({ where: { email: emails.inactive }, data: { active: false } });
   try {
-    const blocked = await separate.post("/api/auth/login", {
-      headers: { Origin: origin },
-      data: { email: emails.throttle, password },
-    });
-    expect(blocked.status()).toBe(429);
-    expect((await blocked.json()).message).toContain("15 minutes");
-    expect((await db.loginThrottle.findUniqueOrThrow({ where: { key } })).count).toBe(11);
+    const result = await request.get("/api/auth/people");
+    expect(result.status()).toBe(200);
+    const { mode, people } = await result.json();
+    expect(mode).toBe("choose");
+    const mine = people.filter((person: { name: string }) => person.name.startsWith(prefix));
+    expect(mine.map((person: { id: string }) => person.id)).not.toContain(idOf[emails.inactive]);
+    expect(mine.length).toBe(ids.length - 1);
+    for (const person of people)
+      expect(Object.keys(person).sort()).toEqual(["id", "name", "role", "teamRole"]);
   } finally {
-    await separate.dispose();
+    await db.user.update({ where: { email: emails.inactive }, data: { active: true } });
   }
 });
 
@@ -175,7 +155,7 @@ test("opaque sessions are HTTP-only, strict same-site, hash-stored and DTOs omit
   expect(stored.expiresAt.getTime()).toBeGreaterThanOrEqual(loginStartedAt + expectedTtl - 1000);
   expect(stored.expiresAt.getTime()).toBeLessThanOrEqual(loginFinishedAt + expectedTtl + 1000);
   const loginAudit = await db.auditEntry.findFirstOrThrow({
-    where: { userId: stored.userId, action: "LOGIN" },
+    where: { userId: stored.userId, action: "PERSON_CHOSEN" },
     orderBy: { createdAt: "desc" },
   });
   expect(loginAudit.createdAt.getTime()).toBeGreaterThanOrEqual(loginStartedAt - 1000);
@@ -187,16 +167,35 @@ test("opaque sessions are HTTP-only, strict same-site, hash-stored and DTOs omit
   const data = await result.json();
   expect(data.user.email).toBe(emails.analyst);
   expect(data.user.role).toBe("ANALYST");
-  expect(Object.keys(data.user).sort()).toEqual(["email", "id", "name", "role"]);
+  expect(Object.keys(data.user).sort()).toEqual([
+    "email",
+    "id",
+    "name",
+    "role",
+    "teamRole",
+    "teamRoleId",
+    "view",
+  ]);
+  expect(data.user.teamRole).toBe("B&P");
+  expect(data.user.view).toBe("bp");
+  expect(data.people).toEqual([]);
   expect(JSON.stringify(data)).not.toMatch(/"(?:passwordHash|tokenHash|sessions|password)"\s*:/);
   expect(
     data.users.every(
       (value: Record<string, unknown>) =>
-        Object.keys(value).sort().join(",") === "email,id,name,role",
+        Object.keys(value).sort().join(",") === "email,id,name,role,teamRole,teamRoleId,view",
     ),
   ).toBe(true);
   const session = await request.get("/api/auth/session");
-  expect(Object.keys((await session.json()).user).sort()).toEqual(["email", "id", "name", "role"]);
+  expect(Object.keys((await session.json()).user).sort()).toEqual([
+    "email",
+    "id",
+    "name",
+    "role",
+    "teamRole",
+    "teamRoleId",
+    "view",
+  ]);
 });
 
 test("analysts cannot invoke manager-only actions through the API", async ({ request }) => {
@@ -241,7 +240,10 @@ test("logout revokes the stored session, including replay of the old cookie", as
   const replay = await playwright.request.newContext({ baseURL: origin, storageState: oldState });
   try {
     expect((await replay.get("/api/workspace")).status()).toBe(401);
-    expect(await (await replay.get("/api/auth/session")).json()).toEqual({ user: null });
+    expect(await (await replay.get("/api/auth/session")).json()).toEqual({
+      mode: "choose",
+      user: null,
+    });
   } finally {
     await replay.dispose();
   }
@@ -262,10 +264,10 @@ test("deactivating an account immediately removes existing-session access", asyn
   expect(await db.contract.findUnique({ where: { number: `${prefix}-inactive` } })).toBeNull();
   const result = await request.post("/api/auth/login", {
     headers: { Origin: origin },
-    data: { email: emails.inactive, password },
+    data: { userId: user.id },
   });
-  expect(result.status()).toBe(401);
-  expect((await result.json()).message).toBe("Email or password is incorrect.");
+  expect(result.status()).toBe(404);
+  expect((await result.json()).message).toBe("That person isn't on the team list anymore.");
   expect(
     await db.auditEntry.count({ where: { userId: user.id, action: "CONTRACT_CREATED" } }),
   ).toBe(0);

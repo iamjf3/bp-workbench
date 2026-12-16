@@ -58,7 +58,8 @@ model User {
   email String @unique
   name String
   role Role
-  passwordHash String
+  teamRoleId String @default("bp")
+  teamRole TeamRole @relation(fields:[teamRoleId], references:[id])
   active Boolean @default(true)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   sessions Session[]
@@ -81,10 +82,16 @@ model Session {
   @@index([expiresAt])
 }
 
-model LoginThrottle {
-  key String @id
-  count Int @default(0)
-  resetAt DateTime @db.Timestamptz(3)
+// A person's function on the team (B&P, and later others such as program manager). It picks the
+// view they get; Role above is what they may do. Rows are renamed or retired, never deleted.
+model TeamRole {
+  id String @id @default(cuid())
+  name String @unique
+  view String @default("bp")
+  active Boolean @default(true)
+  order Int @default(0)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  users User[]
 }
 
 model Contract {

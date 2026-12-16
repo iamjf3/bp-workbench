@@ -102,6 +102,7 @@ export function Switch({
   hint,
   disabled = false,
   busy = false,
+  hideLabel = false,
 }: {
   checked: boolean;
   onChange: (value: boolean) => void;
@@ -109,6 +110,8 @@ export function Switch({
   hint?: ReactNode;
   disabled?: boolean;
   busy?: boolean;
+  /** Keep the label for screen readers only, for a switch in a table cell. */
+  hideLabel?: boolean;
 }) {
   return (
     <label className={`switch${disabled ? " is-disabled" : ""}${busy ? " is-busy" : ""}`}>
@@ -123,7 +126,7 @@ export function Switch({
       <span className="switch-track" aria-hidden="true">
         <span className="switch-thumb" />
       </span>
-      <span className="switch-text">
+      <span className={hideLabel ? "switch-text sr-only" : "switch-text"}>
         <span className="switch-label">{label}</span>
         {hint ? <small>{hint}</small> : null}
       </span>

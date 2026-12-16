@@ -173,20 +173,35 @@ operational database.
    `createdb --owner=proposal_workbench_app proposal_workbench`. Put the chosen
    password only in the ignored local environment file.
 4. Run `npm run db:generate` and `npm run db:migrate`.
-5. Explicitly provision a Manager:
+5. Add the first manager:
 
    ```sh
    npm run users:provision -- --email manager@example.invalid --name "Team Manager" --role MANAGER
    ```
 
-   The CLI requests a password without echoing it. Do not pass passwords as command
-   arguments or commit a default password. For controlled automation it supports
-   `--password-stdin`; source the input from your approved secret mechanism, not a
-   committed script or command-history literal.
+   Everyone else can be added on the **People & roles** page, or with the same command and
+   `--role ANALYST`. `--team-role` sets their function (default `B&P`). Example-domain
+   addresses are documentation only.
 
-6. Provision Analysts using the same command with `--role ANALYST` and their
-   appropriate identity. Example-domain addresses are documentation only.
-7. Run `npm run dev` and open [the local workbench](http://127.0.0.1:3020).
+6. Run `npm run dev`, open [the local workbench](http://127.0.0.1:3020) and choose yourself.
+
+### Who is using it, and what they see
+
+There are no passwords. `IDENTITY_MODE` decides how the workbench knows who is using it:
+
+- `choose` (the default): the first screen lists the team and each person picks themselves.
+  Anyone who can open the app can pick any name, so use it with sample data or where reaching
+  the app is already limited (for example a private network).
+- `header`: put the workbench behind your organization's single sign-on and set
+  `IDENTITY_HEADER` to the header it sends with the signed-in person's email (for example
+  `X-Forwarded-Email`). That email must be on the team list. The proxy must strip any copy of
+  the header sent by the browser, and nothing may reach the app without going through it.
+
+Each person has an **access level** (Analyst or Manager: managers approve, configure and manage
+people) and a **team role**, their function, such as B&P. The team role picks the view they get;
+today every team role uses the B&P view. A new view (for example for program managers) is added
+to `VIEWS` in `src/shared/contracts.ts` with its pages. Managers change both on the People & roles
+page; they can also be changed directly in the `User` and `TeamRole` tables.
 
 For local production-mode checks: `npm run build`, then `npm start`. Both dev and
 start listen on loopback by default. Deploying to a wider network requires a
@@ -201,7 +216,7 @@ To put it online for a team, see
 | ------------------------------------ | ------------------------------------------------------------------ |
 | `npm run db:generate`                | Generate the Prisma client from the checked-in schema.             |
 | `npm run db:migrate`                 | Apply reviewed migrations to `DATABASE_URL`; review target first.  |
-| `npm run users:provision -- …`       | Explicitly create an Analyst or Manager.                           |
+| `npm run users:provision -- …`       | Add a person to the team list (first manager, or scripted).        |
 | `npm run typecheck` / `npm run lint` | Static checks.                                                     |
 | `npm run sync:tracker`               | Update the built-in tracker from its repository's latest commit.   |
 | `npm test`                           | Unit tests; no application database is implicitly selected.        |
@@ -223,7 +238,7 @@ not a penetration test, an authorization to publish or a restore exercise.
 
 The server—not hidden buttons or middleware—must enforce identity, role,
 ownership, validation and workflow rules. Sessions are revocable and expire;
-the role list is only `ANALYST` and `MANAGER`. Review is bound to the priced BOM
+access levels are only `ANALYST` and `MANAGER`. Review is bound to the priced BOM
 version, not just its name. Changing relevant structure or sourcing must invalidate
 earlier approval. Quantities, currencies and evidence types must remain explicit.
 
@@ -237,8 +252,8 @@ Before a real pilot: approved identity/SSO and lifecycle management, HTTPS/priva
 network controls, least-privilege database roles, secrets management, monitoring,
 retention, tested encrypted backups/restores, operational ownership, threat review
 and independent security testing. See [SECURITY.md](SECURITY.md) and
-[operations](docs/OPERATIONS.md). Never assume local password login replaces a
-company's identity policy.
+[operations](docs/OPERATIONS.md). Choosing a name from a list is not sign-in; use
+`IDENTITY_MODE=header` behind the company's single sign-on before real records go in.
 
 ## Integrations and open source
 

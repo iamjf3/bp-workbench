@@ -9,7 +9,7 @@ import { SmallBusinessPlanPanel } from "./small-business-plan";
 import { AuditExportPanel } from "./audit-export";
 import { PackagingPanel, PackagingSwitch } from "./packaging";
 
-function PageHeading({
+export function PageHeading({
   eyebrow,
   title,
   detail,

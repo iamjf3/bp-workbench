@@ -4,7 +4,13 @@ This is an independent Bids & Proposals application, not the parent demonstratio
 the author's own JF Concept mark (`public/brand/jf-concept-mark.png`, also used by the tracker);
 no employer or customer branding. Keep its dependencies, source history and data separate.
 
-- Two operational roles only: ANALYST and MANAGER. No persona switching or demo bypass.
+- Identity comes from `src/server/auth.ts`: `IDENTITY_MODE=choose` (people pick themselves from the
+  team list, no password; for sample data or where reaching the app is already limited) or
+  `IDENTITY_MODE=header` (the organization's single sign-on names the person by email). No
+  passwords are stored. Never present "choose" as security.
+- Two access levels: ANALYST and MANAGER, enforced on the server. A separate team role (B&P,
+  later others such as program manager) is each person's function and picks their view from
+  `VIEWS` in `src/shared/contracts.ts`. Managers keep both on the People page.
 - Empty business database by default; provision real users explicitly. Test data is synthetic.
 - No company names, company logos, staff contacts, real business data, deployment identifiers,
   credentials, uploads, databases or backups in source control.

@@ -222,7 +222,6 @@ beforeEach(async () => {
         email: `${tag.toLowerCase()}-manager@example.invalid`,
         name: `${tag} Manager`,
         role: "MANAGER",
-        passwordHash: "INTEGRATION_TEST_NO_LOGIN",
       },
     }),
     db.user.create({
@@ -230,7 +229,6 @@ beforeEach(async () => {
         email: `${tag.toLowerCase()}-analyst@example.invalid`,
         name: `${tag} Analyst`,
         role: "ANALYST",
-        passwordHash: "INTEGRATION_TEST_NO_LOGIN",
       },
     }),
     db.user.create({
@@ -238,7 +236,6 @@ beforeEach(async () => {
         email: `${tag.toLowerCase()}-peer@example.invalid`,
         name: `${tag} Peer`,
         role: "ANALYST",
-        passwordHash: "INTEGRATION_TEST_NO_LOGIN",
       },
     }),
   ]);

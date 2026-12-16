@@ -8,7 +8,8 @@ export type WorkView =
   | "quotes"
   | "suppliers"
   | "inbox"
-  | "team";
+  | "team"
+  | "people";
 export type View = WorkView | TrackerPage;
 export type NavItem = { id: View; label: string; icon: string; managerOnly?: boolean };
 
@@ -37,6 +38,7 @@ export const NAVIGATION: { title: string; items: NavItem[] }[] = [
     title: "Manage",
     items: [
       { id: "team", label: "Team overview", icon: "team", managerOnly: true },
+      { id: "people", label: "People & roles", icon: "settings", managerOnly: true },
       ...tracker("config", "about"),
     ],
   },

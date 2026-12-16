@@ -58,6 +58,14 @@ The proposal tracker is part of the workbench, and both use one record per propo
   setting.
 - Loading a large BOM is about ten times faster: each line now looks only at the prices for its
   own part.
+- No passwords. The first screen lists the team and each person chooses themselves
+  (`IDENTITY_MODE=choose`), or the organization's single sign-on names them by email
+  (`IDENTITY_MODE=header` with `IDENTITY_HEADER`). Choosing a name is not security; it says so
+  on the screen and in SECURITY.md.
+- Team roles: each person has a function (B&P today; later others such as program manager) that
+  picks their view, alongside their Analyst or Manager access. Managers add people, change both
+  and turn people off on the new People & roles page, or in the database. Turning someone off or
+  changing their access ends their sessions, and at least one active manager is kept.
 
 ## Upgrading
 
@@ -70,6 +78,9 @@ the latest is kept. Their kickoff date is set to the day they were created, comp
 they were last updated, and their type is Production; correct these on the tracker if needed.
 Proposal numbers are no longer unique in the database, because imported history can repeat a
 number for each refresh. The server still refuses a new proposal whose number is in use.
+The identity migration deletes stored password hashes and the sign-in throttle table, and puts
+everyone in the B&P team role. People sign in by choosing their name (or through single
+sign-on with `IDENTITY_MODE=header`); `users:provision` no longer asks for a password.
 
 ## Verification recorded
 
@@ -83,6 +94,10 @@ Local macOS environment with PostgreSQL 16.13 and made-up records only:
 - After the packaging change: 54 unit tests, 28 real-PostgreSQL service tests and the 14
   Chromium browser tests against a Node production build passed. The Workers build was not
   re-run for this change.
+- After the identity change: 52 unit tests, 34 real-PostgreSQL service tests (including single
+  sign-on with a stand-in header) and the 14 Chromium browser tests against a Node production
+  build passed. The team picker and the People & roles page were tried in a browser. Single
+  sign-on has not been run behind a real sign-on proxy.
 - The small business plan and audit package were checked on a made-up 2,500-line BOM: the
   package's ZIP and Word file open, and every SHA-256 digest in its manifest matches. An
   independent review of the new code found 30 issues, including false passes in the audit

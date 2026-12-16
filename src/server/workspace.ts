@@ -2,7 +2,7 @@ import { Prisma, type User } from "@prisma/client";
 import { db } from "./db";
 import { AppError } from "./errors";
 import { dateOnly, itemDto, packagingDto, quoteDto, strings, supplierDto } from "./dto";
-import { publicUser } from "./auth";
+import { identityMode, publicUser } from "./auth";
 import { deriveBomMetrics } from "@/domain/commercial";
 import type { Bom, Proposal, Quote, Supplier, Workspace } from "@/shared/contracts";
 import { proposalComplexity } from "@/tracker/app/domain/scoring";
@@ -149,11 +149,9 @@ export async function workspace(user: User): Promise<Workspace> {
   // A bounded coherent snapshot; the UI must not silently work on a truncated BOM.
   return db.$transaction(
     async (tx) => {
-      const currentUser = await tx.user.findUnique({ where: { id: user.id } });
-      if (!currentUser?.active || currentUser.role !== user.role)
-        throw new AppError("Your account permissions changed. Sign in again.", 401);
       const [
-        users,
+        everyone,
+        teamRoles,
         contracts,
         proposals,
         boms,
@@ -167,7 +165,12 @@ export async function workspace(user: User): Promise<Workspace> {
         groups,
         packaging,
       ] = await Promise.all([
-        tx.user.findMany({ where: { active: true }, orderBy: [{ role: "asc" }, { name: "asc" }] }),
+        tx.user.findMany({
+          include: { teamRole: true },
+          orderBy: [{ role: "asc" }, { name: "asc" }],
+          take: 1001,
+        }),
+        tx.teamRole.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], take: 201 }),
         tx.contract.findMany({ orderBy: { number: "asc" }, take: 5001 }),
         tx.proposal.findMany({ orderBy: { materialDueDate: "asc" }, take: 5001 }),
         tx.bom.findMany({
@@ -201,7 +204,14 @@ export async function workspace(user: User): Promise<Workspace> {
           take: 10001,
         }),
       ]);
+      // Read in the same snapshot, so a role change made since this person chose themselves counts.
+      const current = everyone.find((row) => row.id === user.id);
+      if (!current?.active || current.role !== user.role)
+        throw new AppError("Your access changed. Choose who you are again.", 401);
+      const users = everyone.filter((row) => row.active);
       if (
+        everyone.length > 1000 ||
+        teamRoles.length > 200 ||
         [contracts, proposals, boms, suppliers, rfqs].some((rows) => rows.length > 5000) ||
         quotes.length > 10000 ||
         packaging.length > 10000 ||
@@ -215,8 +225,20 @@ export async function workspace(user: User): Promise<Workspace> {
       const quoteRows = quotes.map(quoteDto),
         supplierRows = suppliers.map(supplierDto);
       return {
-        user: publicUser(user),
+        user: publicUser(current),
         users: users.map(publicUser),
+        teamRoles: teamRoles.map(({ id, name, view, active, order }) => ({
+          id,
+          name,
+          view,
+          active,
+          order,
+        })),
+        people:
+          current.role === "MANAGER"
+            ? everyone.map((row) => ({ ...publicUser(row), active: row.active }))
+            : [],
+        identityMode: identityMode(),
         contracts: contracts.map((value) => ({
           id: value.id,
           number: value.number,

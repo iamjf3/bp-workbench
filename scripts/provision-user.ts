@@ -1,50 +1,21 @@
 import { PrismaClient } from "@prisma/client";
-import { createInterface } from "node:readline/promises";
-import { stdin, stdout } from "node:process";
-import { hashPassword } from "../src/server/password";
 
-async function passwordPrompt() {
-  if (!stdin.isTTY) throw new Error("Use --password-stdin when provisioning non-interactively.");
-  stdout.write("Password (14–128 characters): ");
-  stdin.setRawMode(true);
-  stdin.resume();
-  let password = "";
-  try {
-    return await new Promise<string>((resolve, reject) => {
-      const onData = (chunk: Buffer) => {
-        for (const char of chunk.toString("utf8")) {
-          if (char === "\u0003") {
-            stdin.off("data", onData);
-            reject(new Error("Provisioning cancelled."));
-            return;
-          }
-          if (char === "\r" || char === "\n") {
-            stdin.off("data", onData);
-            resolve(password);
-            return;
-          }
-          if (char === "\u007f" || char === "\b") password = password.slice(0, -1);
-          else if (char >= " ") password += char;
-        }
-      };
-      stdin.on("data", onData);
-    });
-  } finally {
-    stdin.setRawMode(false);
-    stdin.pause();
-    stdout.write("\n");
-  }
-}
+/**
+ * Adds a person to the team list from the command line, for the first manager or a script.
+ * Managers can also add people on the People page. Nobody has a password: people choose
+ * themselves, or arrive through single sign-on by this email (see IDENTITY_MODE).
+ *
+ *   --email     their work email; single sign-on matches on it
+ *   --name      their name as the team sees it
+ *   --role      ANALYST or MANAGER: what they may do
+ *   --team-role their function, which picks their view; default "B&P"
+ */
 async function main() {
   const args = process.argv.slice(2);
-  const allowed = new Set(["--email", "--name", "--role", "--password-stdin"]);
-  for (let index = 0; index < args.length; index++) {
+  const allowed = new Set(["--email", "--name", "--role", "--team-role"]);
+  for (let index = 0; index < args.length; index += 2)
     if (!allowed.has(args[index]))
-      throw new Error(
-        "Supported options: --email --name --role --password-stdin. Never pass passwords as command arguments.",
-      );
-    if (args[index] !== "--password-stdin") index++;
-  }
+      throw new Error("Supported options: --email --name --role --team-role.");
   const option = (name: string) => {
     const index = args.indexOf(name);
     return index < 0 ? "" : args[index + 1] || "";
@@ -52,6 +23,7 @@ async function main() {
   const email = option("--email").trim().toLowerCase();
   const name = option("--name").trim();
   const role = option("--role").toUpperCase();
+  const teamRoleName = option("--team-role").trim() || "B&P";
   if (
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
     email.length > 254 ||
@@ -60,24 +32,15 @@ async function main() {
     !["ANALYST", "MANAGER"].includes(role)
   )
     throw new Error("Provide a valid --email, --name, and --role ANALYST or MANAGER.");
-  let password: string;
-  if (args.includes("--password-stdin")) {
-    const readline = createInterface({ input: stdin });
-    const result = await readline[Symbol.asyncIterator]().next();
-    readline.close();
-    password = result.value || "";
-  } else password = await passwordPrompt();
-  const passwordHash = await hashPassword(password);
-  password = "";
   const db = new PrismaClient();
   try {
+    const teamRole = await db.teamRole.findFirst({ where: { name: teamRoleName, active: true } });
+    if (!teamRole) throw new Error(`There is no active team role named "${teamRoleName}".`);
     if (await db.user.findUnique({ where: { email } }))
-      throw new Error(
-        "That user already exists. Provisioning never overwrites an existing identity.",
-      );
+      throw new Error("Someone with that email is already on the team. Nothing changed.");
     await db.$transaction(async (tx) => {
       const user = await tx.user.create({
-        data: { email, name, role: role as "ANALYST" | "MANAGER", passwordHash },
+        data: { email, name, role: role as "ANALYST" | "MANAGER", teamRoleId: teamRole.id },
       });
       await tx.auditEntry.create({
         data: {
@@ -85,17 +48,17 @@ async function main() {
           action: "USER_PROVISIONED",
           entityType: "User",
           entityId: user.id,
-          reason: "Explicit local operator provisioning",
-          after: { email, name, role },
+          reason: "Added from the command line",
+          after: { email, name, role, teamRole: teamRole.name },
         },
       });
     });
-    stdout.write(`Provisioned ${role} account for ${email}. No business records were created.\n`);
+    console.log(`Added ${name} (${teamRole.name}, ${role}). No business records were created.`);
   } finally {
     await db.$disconnect();
   }
 }
 main().catch((error) => {
-  console.error(error instanceof Error ? error.message : "Provisioning failed.");
+  console.error(error instanceof Error ? error.message : "Adding the person failed.");
   process.exitCode = 1;
 });

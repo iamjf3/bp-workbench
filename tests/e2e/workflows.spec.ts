@@ -2,11 +2,9 @@ import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { expect, test, type Page } from "@playwright/test";
 import { requireTestDatabaseUrl } from "../../test-database.config";
-import { hashPassword } from "../../src/server/password";
 
 const db = new PrismaClient({ datasourceUrl: requireTestDatabaseUrl() });
 const tag = `UI-${randomUUID().slice(0, 8).toUpperCase()}`;
-const password = "Synthetic-e2e-password-only!";
 const analystEmail = `${tag.toLowerCase()}-analyst@example.invalid`;
 const managerEmail = `${tag.toLowerCase()}-manager@example.invalid`;
 const proposalNumber = `${tag}-P1`;
@@ -18,13 +16,12 @@ const supplierName = `${tag} synthetic source`;
 let users: string[] = [];
 
 test.beforeAll(async () => {
-  const passwordHash = await hashPassword(password);
   const rows = await Promise.all([
     db.user.create({
-      data: { email: analystEmail, name: `${tag} Analyst`, role: "ANALYST", passwordHash },
+      data: { email: analystEmail, name: `${tag} Analyst`, role: "ANALYST" },
     }),
     db.user.create({
-      data: { email: managerEmail, name: `${tag} Manager`, role: "MANAGER", passwordHash },
+      data: { email: managerEmail, name: `${tag} Manager`, role: "MANAGER" },
     }),
   ]);
   users = rows.map((user) => user.id);
@@ -59,11 +56,11 @@ test.afterAll(async () => {
   await db.$disconnect();
 });
 
+/** There are no passwords: people choose themselves from the team list. */
 async function signIn(page: Page, email: string) {
+  const name = email === managerEmail ? `${tag} Manager` : `${tag} Analyst`;
   await page.goto("/login");
-  await page.getByLabel("Work email").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign in to your workspace" }).click();
+  await page.getByRole("button", { name: new RegExp(name) }).click();
   await expect(page.getByRole("heading", { name: /Good to see you/ })).toBeVisible({
     timeout: 30_000,
   });

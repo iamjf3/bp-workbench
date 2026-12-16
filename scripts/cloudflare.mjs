@@ -18,6 +18,8 @@
  *                              for deploy and provision. Used only on this computer.
  *   CLOUDFLARE_WORKER_NAME     optional; default proposal-workbench
  *   SESSION_TTL_HOURS          optional; default 8
+ *   IDENTITY_MODE              optional; "choose" (default) or "header" (single sign-on)
+ *   IDENTITY_HEADER            with "header": the header carrying the signed-in email
  *   PREVIEW_DATABASE_URL       preview only: the local PostgreSQL database the Worker uses
  */
 import { spawnSync } from "node:child_process";
@@ -69,7 +71,8 @@ function writeConfig({ appUrl, hyperdriveId }) {
   if (!/^[0-9a-f]{32}$/.test(hyperdriveId))
     fail("CLOUDFLARE_HYPERDRIVE_ID should be the 32-character id Cloudflare shows.");
   const vars = { APP_URL: appUrl };
-  if (process.env.SESSION_TTL_HOURS) vars.SESSION_TTL_HOURS = process.env.SESSION_TTL_HOURS;
+  for (const name of ["SESSION_TTL_HOURS", "IDENTITY_MODE", "IDENTITY_HEADER"])
+    if (process.env[name]) vars[name] = process.env[name];
   const config = {
     $schema: "node_modules/wrangler/config-schema.json",
     name,

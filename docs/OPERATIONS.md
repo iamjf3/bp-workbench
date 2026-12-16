@@ -30,7 +30,7 @@ production privilege design.
    target. Never run reset/test cleanup against operational data.
 5. Start behind the approved HTTPS ingress/process supervisor. Bind/network
    settings and secret injection are environment-owned, not committed credentials.
-6. Confirm health, login/logout, role checks, writes, audit records and restore
+6. Confirm health, identity (single sign-on in `IDENTITY_MODE=header`), role checks, writes, audit records and restore
    readiness before opening the pilot to users.
 
 The Next.js standalone output can be packaged for approved infrastructure, but
@@ -60,8 +60,10 @@ these steps is not company security approval; the gates above still apply before
 4. **Sign in to Cloudflare** on this computer with `npx wrangler login`.
 5. **Deploy** with `npm run cf:deploy`. It writes the git-ignored `wrangler.jsonc`, applies
    pending migrations to Neon, builds the Worker and uploads it. Run it again for each release.
-6. **Add people** with `npm run cf:provision -- --email … --name … --role MANAGER` (then
-   `--role ANALYST` for analysts). It asks for the password without showing it.
+6. **Add the first manager** with `npm run cf:provision -- --email … --name … --role MANAGER`.
+   Add everyone else on the People & roles page. With the default `IDENTITY_MODE=choose`,
+   anyone with the address can pick any name: keep only sample data there, or put Cloudflare
+   Access (or your single sign-on) in front and switch to `IDENTITY_MODE=header`.
 
 How it fits together:
 
@@ -70,19 +72,18 @@ How it fits together:
   connection can't be shared between requests.
 - `scripts/cloudflare.mjs` empties the copy of local `.env` values that OpenNext puts into the
   Worker, so this computer's settings are never uploaded. The Worker reads only its own vars
-  (`APP_URL`, optional `SESSION_TTL_HOURS`) and the Hyperdrive binding.
+  (`APP_URL`, optional `SESSION_TTL_HOURS`, `IDENTITY_MODE` and `IDENTITY_HEADER`) and the
+  Hyperdrive binding.
 - `npm run test:e2e:cloudflare` runs the browser tests against the Worker build served locally
   by `wrangler dev` and connected to the test database (`npm run cf:preview` does the same with
   `PREVIEW_DATABASE_URL`).
 
 Cost notes, as of December 2026 (check the providers' current terms):
 
-- Cloudflare's free Workers plan allows 10 ms of processor time per request. Most requests
-  fit, because time spent waiting on the database doesn't count. Sign-in's password check takes
-  about 100 ms by design. Cloudflare stops a Worker that goes over the limit consistently, and
-  sign-in happens about once per person per workday, so it may be allowed; if sign-in shows
-  "Error 1102", the free plan isn't enough and Workers Paid (US$5 a month) is. The Worker's
-  Metrics page in the Cloudflare dashboard shows processor time per request.
+- Cloudflare's free Workers plan allows 10 ms of processor time per request. Requests fit,
+  because time spent waiting on the database doesn't count and there is no password check. If
+  pages show "Error 1102", the free plan isn't enough and Workers Paid (US$5 a month) is. The
+  Worker's Metrics page in the Cloudflare dashboard shows processor time per request.
 - Hyperdrive's free plan allows 100,000 database queries a day (reset at midnight UTC). Open
   pages check for changes every 15 seconds and stop after five minutes without use or while the
   tab is hidden; each check is two queries. One page in use all workday is about 4,000 queries,
@@ -110,8 +111,9 @@ a successful application build or test run.
 
 ## Account lifecycle and monitoring
 
-Provision users explicitly with the CLI; no automatic seed creates a privileged
-account. Use the approved password delivery/reset/identity lifecycle process.
+Add people explicitly (People & roles page or the CLI); no automatic seed creates a privileged
+account. With single sign-on, people are matched by email, so keep the team list in step with
+the organization's joiner/leaver process. Turning someone off ends their sessions at once.
 Confirm disabled users lose access, monitor failed authentication and unexpected
 authorization conflicts, and limit access to audit exports/logs. Do not log raw
 passwords, tokens, database URLs or quote contents indiscriminately.

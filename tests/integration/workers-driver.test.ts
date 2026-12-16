@@ -29,7 +29,7 @@ describe("the Workers database driver", () => {
     const expiresAt = new Date("2031-03-04T05:06:07.890Z");
     const email = `driver-${randomUUID()}@example.invalid`;
     const user = await db.user.create({
-      data: { email, name: "Driver check", role: "ANALYST", passwordHash: "not-a-login" },
+      data: { email, name: "Driver check", role: "ANALYST" },
     });
     try {
       const before = Date.now();
