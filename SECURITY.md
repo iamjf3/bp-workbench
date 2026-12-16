@@ -4,7 +4,7 @@
 
 This is an engineering-evaluation/self-hosted pilot candidate, not a certified
 system for sensitive organizational data. GitHub private vulnerability reporting
-is enabled: use [Report a vulnerability](https://github.com/3verythingbutnothing-max/bp-workbench/security/advisories/new)
+is enabled: use [Report a vulnerability](https://github.com/iamjf3/bp-workbench/security/advisories/new)
 to contact the repository maintainer privately. Do not publish exploit details,
 credentials, attachments or company records in a public issue. Deployment
 operators must separately name their own monitored incident contact.
