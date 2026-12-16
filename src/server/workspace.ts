@@ -4,7 +4,7 @@ import { AppError } from "./errors";
 import { dateOnly, itemDto, quoteDto, strings, supplierDto } from "./dto";
 import { publicUser } from "./auth";
 import { deriveBomMetrics } from "@/domain/commercial";
-import type { Proposal, Workspace } from "@/shared/contracts";
+import type { Bom, Proposal, Quote, Supplier, Workspace } from "@/shared/contracts";
 import { proposalComplexity } from "@/tracker/app/domain/scoring";
 import type { Agreement } from "@/tracker/app/domain/types";
 import { loadCatalog } from "./tracker/cards";
@@ -32,6 +32,117 @@ function cardDetails(
   };
 }
 
+type ProposalRecord = Omit<ProposalRow, "boms"> & {
+  name: string;
+  customer: string;
+  contractId: string | null;
+  bidType: string;
+  version: number;
+  notes: string;
+  solicitationReference: string;
+  pricingAsOf: Date | null;
+  submittedOn: Date | null;
+  submissionReference: string;
+};
+type BomRecord = Prisma.BomGetPayload<{ include: { items: true } }>;
+
+export function proposalDto(value: ProposalRecord, boms: BomRecord[], catalog: Catalog): Proposal {
+  return {
+    id: value.id,
+    number: value.number,
+    name: value.name,
+    customer: value.customer,
+    contractId: value.contractId,
+    ownerId: value.ownerId,
+    materialDueDate: value.materialDueDate && dateOnly(value.materialDueDate),
+    kickoffDate: value.kickoffDate && dateOnly(value.kickoffDate),
+    completedDate: value.completedDate && dateOnly(value.completedDate),
+    category: value.category,
+    // Finished work, such as imported history, doesn't need filling in.
+    missing: [
+      value.status !== "COMPLETE" && !value.name && "name",
+      value.status !== "COMPLETE" && !value.contractId && "contract",
+      value.status !== "COMPLETE" && !value.materialDueDate && "due date",
+    ].filter((item): item is string => Boolean(item)),
+    ...cardDetails({ ...value, boms }, catalog),
+    bidType: value.bidType,
+    status: value.status,
+    version: value.version,
+    notes: value.notes,
+    solicitationReference: value.solicitationReference,
+    pricingAsOf: value.pricingAsOf && dateOnly(value.pricingAsOf),
+    submittedOn: value.submittedOn && dateOnly(value.submittedOn),
+    submissionReference: value.submissionReference,
+    createdAt: value.createdAt.toISOString(),
+    updatedAt: value.updatedAt.toISOString(),
+  };
+}
+
+const partKey = (partNumber: string) => partNumber.trim().toUpperCase();
+
+export function bomDto(
+  value: BomRecord,
+  quoteRows: Quote[],
+  supplierRows: Supplier[],
+  asOf = new Date(),
+): Bom {
+  // Each line only needs the prices for its own part; scanning every quote per line is O(lines x quotes).
+  const byPart = new Map<string, Quote[]>();
+  for (const quote of quoteRows) {
+    const key = partKey(quote.partNumber);
+    byPart.set(key, [...(byPart.get(key) ?? []), quote]);
+  }
+  const byId = new Map(value.items.map((item) => [item.id, item]));
+  const levels = new Map<string, number>();
+  const level = (id: string): number => {
+    const known = levels.get(id);
+    if (known !== undefined) return known;
+    let depth = 0;
+    const seen = new Set<string>();
+    for (
+      let current = byId.get(id);
+      current?.parentId && !seen.has(current.id) && depth <= 20;
+      depth++
+    ) {
+      seen.add(current.id);
+      current = byId.get(current.parentId);
+    }
+    levels.set(id, depth);
+    return depth;
+  };
+  const items = value.items.map((item) =>
+    itemDto(
+      item,
+      value.items,
+      byPart.get(partKey(item.partNumber)) ?? [],
+      supplierRows,
+      level(item.id),
+      asOf,
+    ),
+  );
+  const metrics = deriveBomMetrics(items, quoteRows, supplierRows, asOf);
+  return {
+    id: value.id,
+    proposalId: value.proposalId,
+    number: value.number,
+    name: value.name,
+    quantity: value.quantity.toString(),
+    assigneeId: value.assigneeId,
+    lastEditedById: value.lastEditedById,
+    proposalAmount: value.proposalAmount?.toFixed(2) ?? null,
+    goalMethod: value.goalMethod,
+    sourceMethod: value.sourceMethod,
+    status: value.status,
+    version: value.version,
+    items,
+    completion: metrics.completion,
+    materialTotal: metrics.materialTotal,
+    currency: metrics.currency,
+    quoteCoverage: metrics.quoteCoverage,
+    historicalCoverage: metrics.historicalCoverage,
+  };
+}
+
 export async function workspace(user: User): Promise<Workspace> {
   // A bounded coherent snapshot; the UI must not silently work on a truncated BOM.
   return db.$transaction(
@@ -51,6 +162,7 @@ export async function workspace(user: User): Promise<Workspace> {
         notifications,
         audit,
         catalog,
+        groups,
       ] = await Promise.all([
         tx.user.findMany({ where: { active: true }, orderBy: [{ role: "asc" }, { name: "asc" }] }),
         tx.contract.findMany({ orderBy: { number: "asc" }, take: 5001 }),
@@ -80,6 +192,7 @@ export async function workspace(user: User): Promise<Workspace> {
           take: 200,
         }),
         loadCatalog(tx),
+        tx.commodityGroup.findMany({ orderBy: [{ position: "asc" }, { name: "asc" }] }),
       ]);
       if (
         [contracts, proposals, boms, suppliers, rfqs].some((rows) => rows.length > 5000) ||
@@ -102,34 +215,13 @@ export async function workspace(user: User): Promise<Workspace> {
           name: value.name,
           customer: value.customer,
         })),
-        proposals: proposals.map((value) => ({
-          id: value.id,
-          number: value.number,
-          name: value.name,
-          customer: value.customer,
-          contractId: value.contractId,
-          ownerId: value.ownerId,
-          materialDueDate: value.materialDueDate && dateOnly(value.materialDueDate),
-          kickoffDate: value.kickoffDate && dateOnly(value.kickoffDate),
-          completedDate: value.completedDate && dateOnly(value.completedDate),
-          category: value.category,
-          // Finished work, such as imported history, doesn't need filling in.
-          missing: [
-            value.status !== "COMPLETE" && !value.name && "name",
-            value.status !== "COMPLETE" && !value.contractId && "contract",
-            value.status !== "COMPLETE" && !value.materialDueDate && "due date",
-          ].filter((item): item is string => Boolean(item)),
-          ...cardDetails(
-            { ...value, boms: boms.filter((bom) => bom.proposalId === value.id) },
+        proposals: proposals.map((value) =>
+          proposalDto(
+            value,
+            boms.filter((bom) => bom.proposalId === value.id),
             catalog,
           ),
-          bidType: value.bidType,
-          status: value.status,
-          version: value.version,
-          notes: value.notes,
-          createdAt: value.createdAt.toISOString(),
-          updatedAt: value.updatedAt.toISOString(),
-        })),
+        ),
         categories: catalog.categories
           .sort((a, b) => a.order - b.order)
           .map(({ id, name, color, archived }) => ({ id, name, color, archived: !!archived })),
@@ -144,30 +236,17 @@ export async function workspace(user: User): Promise<Workspace> {
             expiresDate,
             fileRef,
           })),
-        boms: boms.map((value) => {
-          const items = value.items.map((item) =>
-            itemDto(item, value.items, quoteRows, supplierRows),
-          );
-          const metrics = deriveBomMetrics(items, quoteRows, supplierRows);
-          return {
-            id: value.id,
-            proposalId: value.proposalId,
-            number: value.number,
-            name: value.name,
-            quantity: value.quantity.toString(),
-            assigneeId: value.assigneeId,
-            lastEditedById: value.lastEditedById,
-            status: value.status,
-            version: value.version,
-            items,
-            completion: metrics.completion,
-            materialTotal: metrics.materialTotal,
-            currency: metrics.currency,
-            quoteCoverage: metrics.quoteCoverage,
-            historicalCoverage: metrics.historicalCoverage,
-          };
-        }),
+        boms: boms.map((value) => bomDto(value, quoteRows, supplierRows)),
         suppliers: supplierRows,
+        commodityGroups: groups.map((value) => ({
+          id: value.id,
+          name: value.name,
+          codes: strings(value.codes),
+          position: value.position,
+          version: value.version,
+          updatedAt: value.updatedAt.toISOString(),
+          updatedBy: users.find((row) => row.id === value.updatedById)?.name ?? null,
+        })),
         quotes: quoteRows,
         rfqs: rfqs.map((value) => ({
           id: value.id,
@@ -197,6 +276,7 @@ export async function workspace(user: User): Promise<Workspace> {
           status: value.status,
           notes: value.notes,
           createdAt: value.createdAt.toISOString(),
+          decidedAt: value.decidedAt?.toISOString() ?? null,
         })),
         notifications: notifications.map((value) => ({
           id: value.id,

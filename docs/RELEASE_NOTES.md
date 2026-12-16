@@ -27,11 +27,29 @@ The proposal tracker is part of the workbench, and both use one record per propo
   Hyperdrive: `npm run cf:deploy` and `npm run cf:provision`. See docs/OPERATIONS.md.
 - Every database connection uses UTC (new migration), so times saved through the Workers
   driver are the same moments a Node server reads.
+- A Small business plan tab on each proposal that builds the two FAR 52.219-9 goal tables from
+  the suppliers selected on a BOM, with Copy for Word, Word (.docx) and CSV, a total proposal
+  amount, editable commodity groups, the (d)(4) and (d)(5) narratives, and checks for unpriced
+  lines, other currencies, unknown size and stale status. Large BOMs are summarized by supplier
+  or commodity group, with every line searchable and paged.
+- Supplier size, socioeconomic status, NAICS, UEI, where the status came from and when it was
+  checked, and a SAM.gov exclusion check (result, date, record). A supplier with an active
+  exclusion can't be marked eligible.
+- The dates and reasons auditors ask for: the solicitation reference, pricing as of, submission
+  date and reference on the proposal; the date on each quote and when it arrived; the prior
+  reasonableness record for a historical price; and the sourcing basis, price analysis method,
+  comparison and conclusion, and justification reference for each selected source. A sole,
+  single or directed source can't be selected without a justification reference.
+- An Audit & export tab with readiness checks grouped by check, and a numbered audit package
+  ZIP with a manifest of SHA-256 digests. See the README.
+- Loading a large BOM is about ten times faster: each line now looks only at the prices for its
+  own part.
 
 ## Upgrading
 
 Run `npm ci`, `npm run db:generate` and `npm run db:migrate`. The migrations keep existing
-proposals. Their kickoff date is set to the day they were created, completed ones get the day
+proposals. The small business and audit fields start empty, so existing BOMs will show
+findings until their dates, price analysis and supplier status are filled in. Their kickoff date is set to the day they were created, completed ones get the day
 they were last updated, and their type is Production; correct these on the tracker if needed.
 Proposal numbers are no longer unique in the database, because imported history can repeat a
 number for each refresh. The server still refuses a new proposal whose number is in use.
@@ -40,11 +58,16 @@ number for each refresh. The server still refuses a new proposal whose number is
 
 Local macOS environment with PostgreSQL 16.13 and made-up records only:
 
-- 18 unit tests, 24 real-PostgreSQL service tests and 14 Chromium browser tests passed, the
+- 49 unit tests, 27 real-PostgreSQL service tests and 14 Chromium browser tests passed, the
   browser tests both against a Node production build and against the Cloudflare Workers build
   served locally by wrangler, including two signed-in people editing the same proposal at once,
   along with TypeScript, ESLint and formatting checks.
 - The migration was applied to a database that already held proposals.
+- The small business plan and audit package were checked on a made-up 2,500-line BOM: the
+  package's ZIP and Word file open, and every SHA-256 digest in its manifest matches. An
+  independent review of the new code found 30 issues, including false passes in the audit
+  checks, which were fixed and are covered by tests. Not checked: opening the package in
+  Windows Explorer and the .docx in Microsoft Word itself.
 - Pages were inspected at 1440, 1024, 768 and 375 pixels wide, an analytics PDF was
   exported, and CSV and Excel files were imported.
 

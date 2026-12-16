@@ -40,6 +40,12 @@ Date: October 27, 2026. Unchecked items are gates, not completed assurances.
 - [ ] No assumed company datamart/ERP connection; adapters approved and tested
       against documented contracts using least-privilege identities.
 - [ ] Business acceptance of quoting, evidence, review and metric definitions.
+- [ ] Contracts or estimating review of the small business counting rules and of the
+      audit-readiness checks and their thresholds (`AUDIT_RULES`), against company policy and
+      the current FAR and DFARS text. The checks are screening aids, not an approved estimating
+      or purchasing system procedure.
+- [ ] An approved document store for original quotes, agreements, justifications and SAM.gov
+      records, and a decision on where completed audit packages are kept and for how long.
 
 An MIT license grants permissions over licensable code; it is not an approval to
 run that code on a company computer or process company data.

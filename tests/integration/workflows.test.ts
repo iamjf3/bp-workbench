@@ -5,6 +5,8 @@ import { requireTestDatabaseUrl } from "../../test-database.config";
 import { performAction } from "@/server/actions";
 import { db } from "@/server/db";
 import { workspace } from "@/server/workspace";
+import { auditSnapshot } from "@/server/auditSnapshot";
+import { runAuditChecks } from "@/domain/auditChecks";
 
 type Context = {
   tag: string;
@@ -275,6 +277,7 @@ afterEach(async () => {
     await tx.contract.deleteMany({ where: { number: { startsWith: context.tag } } });
     await tx.quote.deleteMany({ where: { createdById: { in: context.userIds } } });
     await tx.supplier.deleteMany({ where: { name: { startsWith: context.tag } } });
+    await tx.commodityGroup.deleteMany({ where: { name: { startsWith: context.tag } } });
     await tx.notification.deleteMany({
       where: {
         OR: [{ userId: { in: context.userIds } }, { entityId: { in: [...context.entityIds] } }],
@@ -708,5 +711,194 @@ describe("trusted B&P service workflows", () => {
     expect(bom.items.find((value) => value.id === childId)?.level).toBe(2);
     expect(bom.items.find((value) => value.id === itemId)?.partNumber).toBe(partNumber);
     expect(bom.completion).toBe(0);
+  });
+
+  it("records the audit timeline, price analysis and exclusion check, and snapshots one proposal", async () => {
+    const { proposalId, bomId, itemId, partNumber } = await scenario();
+    const supplierId = await eligibleSupplier("AUDIT");
+    const today = new Date().toISOString().slice(0, 10);
+    const proposal = await db.proposal.findUniqueOrThrow({ where: { id: proposalId } });
+    await expect(
+      action(context.analyst, "updateProposal", {
+        proposalId,
+        expectedVersion: proposal.version,
+        submittedOn: futureDate(3),
+      }),
+    ).rejects.toThrow("future");
+    await action(context.analyst, "updateProposal", {
+      proposalId,
+      expectedVersion: proposal.version,
+      solicitationReference: "SYN-RFP-1",
+      pricingAsOf: today,
+    });
+    await expect(
+      quote(supplierId, partNumber, { issuedDate: today, supplierReceivedOn: futureDate(-2) }),
+    ).rejects.toThrow("arrive before");
+    const quoteId = await quote(supplierId, partNumber, {
+      issuedDate: futureDate(-3),
+      supplierReceivedOn: futureDate(-2),
+    });
+    const select = async (extra: Record<string, unknown>) =>
+      action(context.analyst, "selectSource", {
+        bomItemId: itemId,
+        quoteId,
+        expectedVersion: await bomVersion(bomId),
+        reason: "Only qualified source for this synthetic part.",
+        ...extra,
+      });
+    await expect(select({ sourcingBasis: "SOLE_SOURCE" })).rejects.toThrow("justification");
+    await select({
+      sourcingBasis: "SOLE_SOURCE",
+      analysisMethod: "PRIOR_PRICE",
+      analysisNote: "Within 2% of the synthetic prior price.",
+      justificationReference: "SYN-JUST-1",
+    });
+    await expect(
+      action(context.manager, "updateSupplier", {
+        supplierId,
+        eligibility: "ELIGIBLE",
+        strategy: "GROW",
+        commodityCodes: ["TEST"],
+        evidenceNote: "Synthetic",
+        exclusionResult: "ACTIVE_EXCLUSION",
+        exclusionCheckedOn: today,
+      }),
+    ).rejects.toThrow("exclusion");
+    await action(context.manager, "updateSupplier", {
+      supplierId,
+      eligibility: "ELIGIBLE",
+      strategy: "GROW",
+      commodityCodes: ["TEST"],
+      evidenceNote: "Synthetic",
+      exclusionResult: "NO_EXCLUSIONS",
+      exclusionCheckedOn: today,
+      exclusionReference: "SYN-SAM-1",
+    });
+    await action(context.analyst, "savePlanMethods", {
+      bomId,
+      goalMethod: "From the selected suppliers.",
+      sourceMethod: "Synthetic search.",
+      expected: { goalMethod: "", sourceMethod: "" },
+    });
+    await expect(
+      action(context.analyst, "savePlanMethods", {
+        bomId,
+        goalMethod: "Stale",
+        sourceMethod: "",
+        expected: { goalMethod: "", sourceMethod: "" },
+      }),
+    ).rejects.toThrow();
+    await action(context.analyst, "saveCommodityGroup", {
+      name: `${context.tag} Test parts`,
+      codes: ["TEST"],
+    });
+
+    const snapshot = await auditSnapshot(context.manager, proposalId, "package");
+    expect(snapshot.scope).toBe("COMPLETE");
+    expect(snapshot.proposal.pricingAsOf).toBe(today);
+    expect(snapshot.proposal.solicitationReference).toBe("SYN-RFP-1");
+    expect(snapshot.quotes.map((row) => row.id)).toContain(quoteId);
+    expect(snapshot.suppliers[0].exclusionReference).toBe("SYN-SAM-1");
+    const line = snapshot.boms[0].items[0];
+    expect(line).toMatchObject({
+      sourcingBasis: "SOLE_SOURCE",
+      analysisMethod: "PRIOR_PRICE",
+      justificationReference: "SYN-JUST-1",
+    });
+    expect(snapshot.boms[0]).toMatchObject({
+      goalMethod: "From the selected suppliers.",
+      positions: { [itemId!]: 1 },
+    });
+    expect(snapshot.audit.map((row) => row.action)).toEqual(
+      expect.arrayContaining(["SOURCE_SELECTED", "PLAN_METHODS_SAVED"]),
+    );
+    const checks = runAuditChecks(snapshot).map((row) => row.check);
+    expect(checks).not.toContain("C14");
+    expect(checks).not.toContain("T01");
+    expect(checks).toContain("R01");
+    expect(
+      await db.auditEntry.count({
+        where: {
+          action: "AUDIT_PACKAGE_REQUESTED",
+          entityId: proposalId,
+          userId: context.manager.id,
+        },
+      }),
+    ).toBe(1);
+    await auditSnapshot(context.manager, proposalId, "check");
+    expect(
+      await db.auditEntry.count({
+        where: { action: "AUDIT_PACKAGE_REQUESTED", entityId: proposalId },
+      }),
+    ).toBe(1);
+
+    const working = await auditSnapshot(context.peer, proposalId, "check");
+    expect(working.scope).toBe("WORKING");
+    expect(working.audit.every((row) => row.actor === context.peer.name)).toBe(true);
+  });
+
+  it("keeps a recorded exclusion through an older supplier form and refuses a stale one", async () => {
+    const supplierId = await eligibleSupplier("EXCL");
+    const base = {
+      supplierId,
+      strategy: "GROW",
+      commodityCodes: ["TEST"],
+      evidenceNote: "Synthetic decision record",
+    };
+    const today = new Date().toISOString().slice(0, 10);
+    await action(context.manager, "updateSupplier", {
+      ...base,
+      eligibility: "ON_HOLD",
+      exclusionResult: "ACTIVE_EXCLUSION",
+      exclusionCheckedOn: today,
+      exclusionReference: "SYN-SAM-2",
+      expected: {
+        eligibility: "ELIGIBLE",
+        exclusionResult: "NOT_CHECKED",
+        exclusionCheckedOn: null,
+      },
+    });
+    // The old payload, without the new fields, can't silently clear the exclusion.
+    await expect(
+      action(context.manager, "updateSupplier", { ...base, eligibility: "ELIGIBLE" }),
+    ).rejects.toThrow("exclusion");
+    await action(context.manager, "updateSupplier", {
+      ...base,
+      eligibility: "ON_HOLD",
+      evidenceNote: "Synthetic note edit",
+    });
+    const kept = await db.supplier.findUniqueOrThrow({ where: { id: supplierId } });
+    expect(kept.exclusionResult).toBe("ACTIVE_EXCLUSION");
+    expect(kept.exclusionReference).toBe("SYN-SAM-2");
+    // A form opened before the exclusion was recorded is refused.
+    await expect(
+      action(context.manager, "updateSupplier", {
+        ...base,
+        eligibility: "ON_HOLD",
+        expected: {
+          eligibility: "ELIGIBLE",
+          exclusionResult: "NOT_CHECKED",
+          exclusionCheckedOn: null,
+        },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("puts only the proposal's own lines of a shared RFQ in its audit snapshot", async () => {
+    const first = await scenario();
+    const second = await scenario(context.analyst, "10", `${context.tag}-OTHER`);
+    const supplierId = await eligibleSupplier("RFQ");
+    await preparedRfq(context.analyst, [first.itemId!, second.itemId!], {
+      [first.itemId!]: [supplierId],
+      [second.itemId!]: [supplierId],
+    });
+    const snapshot = await auditSnapshot(context.manager, first.proposalId, "check");
+    const parts = snapshot.rfqs.flatMap((rfq) => rfq.items.map((item) => item.partNumber));
+    expect(parts).toContain(first.partNumber);
+    expect(parts).not.toContain(second.partNumber);
+    expect(snapshot.rfqs.flatMap((rfq) => rfq.items.flatMap((item) => item.bomItemIds))).toEqual([
+      first.itemId,
+    ]);
+    expect(snapshot.audit).toEqual([]);
   });
 });

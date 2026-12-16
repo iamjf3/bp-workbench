@@ -72,6 +72,41 @@ The tracker's code in `src/tracker/app` is a generated copy. To update it, keep 
 tracker's repository next to this one and run `npm run sync:tracker`. The script removes sample
 data and branding, and stops if the tracker has changed in a way it doesn't expect.
 
+## Small business plan and audit package
+
+**Small business plan.** Each proposal has a Small business plan tab that builds the two
+FAR 52.219-9 goal tables from the suppliers selected on a BOM: dollars and percent by
+category (large, small, VOSB, SDVOSB, HUBZone, SDB, WOSB), and the principal supplies and
+services by commodity group. Copy for Word pastes real tables with the light blue title row;
+Word (.docx) and CSV download them. Commodity groups (for example COTS, Packaging, Wires) are
+editable lists of commodity codes. Counting rules: dollars are the selected extended cost of
+each priced Buy line in U.S. dollars; large plus small is 100%; the socioeconomic categories
+overlap and are not added up; SDVOSB also counts as VOSB; ANCs and Indian tribes count as
+small and SDB; a supplier with no recorded size counts as large. Supplier size and status
+come from the supplier record, with where it came from and when it was checked.
+
+**Audit & export.** Each proposal has an Audit & export tab that checks the records against
+the documentation gaps DCMA purchasing system reviews and DCAA proposal audits most often
+cite (DFARS 252.244-7001, 252.215-7002, FAR 15.404-1(b), 9.405, 52.219-9): missing, expired
+or undated quotes, quotes received after the pricing date, price analysis without a method
+or conclusion, sole, single or directed sources without a justification, historical prices
+without a prior reasonableness record, LTAs not in effect, suppliers without an exclusion
+check, and BOMs without an independent review of the current version. Findings are blockers,
+warnings or notes, shown grouped by check. The thresholds are in one rules object
+(`AUDIT_RULES` in `src/domain/auditChecks.ts`) and are written into every package.
+
+Download audit package builds a ZIP in the browser with numbered folders, `00_INDEX_AND_README`
+through `10_PRICING_CUTOFF_AND_UPDATES`, holding a readiness checklist, findings, an evidence
+index, a list of missing evidence, CSV registers, the goal tables as .docx, the change history
+and a manifest with a SHA-256 digest of every file. The workbench stores no documents, so each
+quote, agreement, justification and exclusion search gets a `__MISSING.txt` placeholder that
+names it and where it is recorded as kept; a placeholder never means the document is there.
+A manager's package holds the complete change history. An analyst's holds only their own
+actions and is labeled a working package. Each download is recorded in the change history.
+
+A passed check means a record is present and consistent, not that its reasoning is adequate,
+and the package is an organizing aid, not a government determination of any kind.
+
 ## Technology, in plain language
 
 | Tool                           | Purpose                                                        |

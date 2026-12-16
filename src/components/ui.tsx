@@ -408,8 +408,8 @@ export function values(form: HTMLFormElement): Record<string, FormDataEntryValue
   return Object.fromEntries(new FormData(form).entries());
 }
 
-export function downloadContent(filename: string, content: string, mimeType: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
+export function downloadContent(filename: string, content: string | Uint8Array, mimeType: string) {
+  const url = URL.createObjectURL(new Blob([content as BlobPart], { type: mimeType }));
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = filename;

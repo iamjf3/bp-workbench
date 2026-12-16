@@ -1,6 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import {
+  ANALYSIS_METHODS,
+  SOCIOECONOMIC,
+  SOURCING_BASES,
+  type AnalysisMethod,
+  type SourcingBasis,
+} from "@/shared/contracts";
+import { SOCIOECONOMIC_LABELS } from "@/domain/smallBusiness";
 import type { PriceTier, Quote, Workspace } from "@/shared/contracts";
 import { compatibleQuote, quoteCost } from "@/domain/commercial";
 import { recommendSuppliers } from "@/domain/sourcing";
@@ -204,6 +212,10 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
             ...(partNumber === (proposal?.partNumber ?? "") ? {} : { partNumber }),
             bidType: input.bidType,
             notes: inputText(input.notes),
+            solicitationReference: inputText(input.solicitationReference),
+            pricingAsOf: inputText(input.pricingAsOf) || null,
+            submittedOn: inputText(input.submittedOn) || null,
+            submissionReference: inputText(input.submissionReference),
           });
         }}
       >
@@ -321,6 +333,45 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
           >
             <input name="partNumber" defaultValue={proposal?.partNumber} maxLength={400} />
           </Field>
+          <div className="form-grid">
+            <Field
+              label="Solicitation reference"
+              optional
+              hint="RFP or RFQ number, or where the document is filed."
+            >
+              <input
+                name="solicitationReference"
+                defaultValue={proposal?.solicitationReference}
+                maxLength={200}
+              />
+            </Field>
+            <Field
+              label="Pricing as of"
+              optional
+              hint="The date pricing was frozen. Quote validity is checked against it."
+            >
+              <input type="date" name="pricingAsOf" defaultValue={proposal?.pricingAsOf ?? ""} />
+            </Field>
+            <Field label="Submitted on" optional>
+              <input
+                type="date"
+                name="submittedOn"
+                defaultValue={proposal?.submittedOn ?? ""}
+                max={isoDay()}
+              />
+            </Field>
+            <Field
+              label="Submission reference"
+              optional
+              hint="Where the submitted proposal and its receipt are filed."
+            >
+              <input
+                name="submissionReference"
+                defaultValue={proposal?.submissionReference}
+                maxLength={500}
+              />
+            </Field>
+          </div>
           <Field label="Proposal notes" optional>
             <textarea
               name="notes"
@@ -704,6 +755,11 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
             freight: inputText(input.freight) || "0",
             otherCharges: inputText(input.otherCharges) || "0",
             evidenceReference: inputText(input.evidenceReference),
+            issuedDate: inputText(input.issuedDate) || null,
+            supplierReceivedOn: inputText(input.supplierReceivedOn) || null,
+            ...(kind === "HISTORICAL"
+              ? { priorReasonablenessReference: inputText(input.priorReasonablenessReference) }
+              : {}),
           });
         }}
       >
@@ -796,6 +852,37 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
                 required
               />
             </Field>
+            {kind !== "HISTORICAL" ? (
+              <>
+                <Field
+                  label="Date on the quote"
+                  optional
+                  hint="As printed on the supplier’s document."
+                >
+                  <input type="date" name="issuedDate" max={isoDay()} />
+                </Field>
+                <Field label="Received from supplier" optional hint="When the response arrived.">
+                  <input
+                    type="date"
+                    name="supplierReceivedOn"
+                    max={isoDay()}
+                    defaultValue={isoDay()}
+                  />
+                </Field>
+              </>
+            ) : (
+              <Field
+                label="Prior price found reasonable in"
+                optional
+                hint="Where the earlier price was analyzed and found fair and reasonable."
+              >
+                <input
+                  name="priorReasonablenessReference"
+                  maxLength={1000}
+                  placeholder="Price analysis / PO file reference"
+                />
+              </Field>
+            )}
             <div className="full-span">
               <Field
                 label="Controlled evidence reference"
@@ -1090,9 +1177,29 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
   const bom = data.boms.find((row) => row.id === dialog.bomId);
   const item = bom?.items.find((row) => row.id === dialog.itemId);
   const [filter, setFilter] = useState("current");
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(item?.selectionReason ?? "");
+  const [basis, setBasis] = useState<SourcingBasis | "">(item?.sourcingBasis ?? "");
+  const [method, setMethod] = useState<AnalysisMethod | "">(item?.analysisMethod ?? "");
+  const [analysis, setAnalysis] = useState(item?.analysisNote ?? "");
+  const [justification, setJustification] = useState(item?.justificationReference ?? "");
   const { busy, error, save } = useSave(act, onClose);
   if (!bom || !item) return null;
+  const restricted =
+    basis === "SOLE_SOURCE" || basis === "SINGLE_SOURCE" || basis === "DIRECTED_SOURCE";
+  const missingJustification = restricted && justification.trim().length < 3;
+  // Text written for the current source mustn't be submitted, unread, for a different one.
+  const kept = (now: string, was: string) => Boolean(was.trim()) && now.trim() === was.trim();
+  const carried =
+    Boolean(item.selectedQuoteId) &&
+    (kept(reason, item.selectionReason) ||
+      kept(analysis, item.analysisNote) ||
+      kept(justification, item.justificationReference));
+  const edited =
+    reason.trim() !== item.selectionReason.trim() ||
+    basis !== item.sourcingBasis ||
+    method !== item.analysisMethod ||
+    analysis.trim() !== item.analysisNote.trim() ||
+    justification.trim() !== item.justificationReference.trim();
   const all = data.quotes.filter(
     (quote) => quote.partNumber.toUpperCase() === item.partNumber.toUpperCase(),
   );
@@ -1148,6 +1255,71 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
             placeholder="Why this source is appropriate for this BOM"
           />
         </Field>
+        <div className="form-grid analysis-grid">
+          <Field
+            label="Sourcing basis"
+            optional
+            hint="How the source was chosen. Auditors check this first."
+          >
+            <select
+              value={basis}
+              onChange={(event) => setBasis(event.target.value as SourcingBasis | "")}
+            >
+              <option value="">Not recorded</option>
+              {Object.entries(SOURCING_BASES).map(([value, text]) => (
+                <option key={value} value={value}>
+                  {text}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field
+            label="Price analysis method"
+            optional
+            hint="How the price was shown to be fair and reasonable."
+          >
+            <select
+              value={method}
+              onChange={(event) => setMethod(event.target.value as AnalysisMethod | "")}
+            >
+              <option value="">Not recorded</option>
+              {Object.entries(ANALYSIS_METHODS).map(([value, text]) => (
+                <option key={value} value={value}>
+                  {text}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div className="full-span">
+            <Field
+              label="Comparison and conclusion"
+              optional
+              hint="What the price was compared with, and the result. For example: lowest of 3 quotes, 4% below the 2025 PO price."
+            >
+              <textarea
+                rows={2}
+                maxLength={4000}
+                value={analysis}
+                onChange={(event) => setAnalysis(event.target.value)}
+              />
+            </Field>
+          </div>
+          {restricted ? (
+            <div className="full-span">
+              <Field
+                label="Justification reference"
+                hint="Required for a sole, single or directed source: where the signed justification, its market research and approval are filed."
+              >
+                <input
+                  value={justification}
+                  maxLength={500}
+                  onChange={(event) => setJustification(event.target.value)}
+                  required
+                />
+              </Field>
+            </div>
+          ) : null}
+        </div>
         {quotes.length ? (
           <>
             <div className="comparison-grid">
@@ -1190,7 +1362,12 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
                         className={`button ${selected ? "secondary" : "teal"} full`}
                         type="button"
                         disabled={
-                          busy || !canEdit || !eligible || selected || reason.trim().length < 5
+                          busy ||
+                          !canEdit ||
+                          !eligible ||
+                          (selected ? !edited : carried) ||
+                          reason.trim().length < 5 ||
+                          missingJustification
                         }
                         onClick={() =>
                           void save("selectSource", {
@@ -1198,16 +1375,34 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
                             quoteId: quote.id,
                             expectedVersion: bom.version,
                             reason,
+                            sourcingBasis:
+                              basis ||
+                              (quote.kind === "LTA"
+                                ? "LTA"
+                                : quote.kind === "HISTORICAL"
+                                  ? "HISTORICAL"
+                                  : ""),
+                            analysisMethod: method || (quote.kind === "LTA" ? "LTA_PRICE" : ""),
+                            analysisNote: analysis.trim(),
+                            justificationReference: restricted ? justification.trim() : "",
                           })
                         }
                       >
                         {selected
-                          ? "Selected source"
+                          ? edited
+                            ? "Save the analysis"
+                            : "Selected source"
                           : quote.kind === "HISTORICAL"
                             ? "Apply historical basis"
                             : "Select this source"}
                       </button>
-                      {!selected && eligible && reason.trim().length < 5 ? (
+                      {!selected && eligible && carried ? (
+                        <small className="source-warning">
+                          The rationale and comparison above describe the current source. Rewrite
+                          them for this one.
+                        </small>
+                      ) : null}
+                      {!selected && eligible && !carried && reason.trim().length < 5 ? (
                         <small className="source-warning">
                           Add a brief selection rationale above to continue.
                         </small>
@@ -1619,6 +1814,15 @@ function ReviewDialog({ data, dialog, act, onClose }: Props) {
 function SupplierDialog({ data, dialog, act, onClose }: Props) {
   const supplier = data.suppliers.find((row) => row.id === dialog.supplierId);
   const { busy, error, save } = useSave(act, onClose);
+  // What the form opened with, so a save from an outdated form is refused instead of undoing a newer decision.
+  const [opened] = useState(
+    () =>
+      supplier && {
+        eligibility: supplier.eligibility,
+        exclusionResult: supplier.exclusionResult,
+        exclusionCheckedOn: supplier.exclusionCheckedOn,
+      },
+  );
   return (
     <Dialog
       title={supplier ? `Manage ${supplier.name}` : "Add a supplier"}
@@ -1634,12 +1838,23 @@ function SupplierDialog({ data, dialog, act, onClose }: Props) {
         onSubmit={(event) => {
           event.preventDefault();
           const input = values(event.currentTarget);
+          const form = new FormData(event.currentTarget);
           void save(supplier ? "updateSupplier" : "createSupplier", {
+            businessSize: input.businessSize,
+            socioeconomic: form.getAll("socioeconomic").map(String),
+            uei: inputText(input.uei),
+            naics: inputText(input.naics),
+            statusSource: inputText(input.statusSource),
+            statusVerifiedOn: inputText(input.statusVerifiedOn) || null,
+            exclusionResult: input.exclusionResult || "NOT_CHECKED",
+            exclusionCheckedOn: inputText(input.exclusionCheckedOn) || null,
+            exclusionReference: inputText(input.exclusionReference),
             ...(supplier
               ? {
                   supplierId: supplier.id,
                   eligibility: input.eligibility,
                   strategy: input.strategy,
+                  expected: opened,
                 }
               : { name: inputText(input.name), email: inputText(input.email) }),
             commodityCodes: strings(input.commodityCodes),
@@ -1689,6 +1904,113 @@ function SupplierDialog({ data, dialog, act, onClose }: Props) {
               />
             </Field>
           </div>
+          <fieldset className="full-span supplier-status">
+            <legend>Exclusion check</legend>
+            <p className="field-hint">
+              Check SAM.gov for active exclusions before relying on this supplier (FAR 9.405), and
+              record the result.
+            </p>
+            <div className="form-grid three-col">
+              <Field label="Result">
+                <select
+                  name="exclusionResult"
+                  defaultValue={supplier?.exclusionResult ?? "NOT_CHECKED"}
+                >
+                  <option value="NOT_CHECKED">Not checked</option>
+                  <option value="NO_EXCLUSIONS">No active exclusions</option>
+                  <option value="ACTIVE_EXCLUSION">Active exclusion found</option>
+                </select>
+              </Field>
+              <Field label="Checked on" optional>
+                <input
+                  name="exclusionCheckedOn"
+                  type="date"
+                  defaultValue={supplier?.exclusionCheckedOn ?? ""}
+                  max={isoDay()}
+                />
+              </Field>
+              <Field label="Record of the check" optional>
+                <input
+                  name="exclusionReference"
+                  defaultValue={supplier?.exclusionReference}
+                  maxLength={500}
+                  placeholder="Where the search result is filed"
+                />
+              </Field>
+            </div>
+          </fieldset>
+          <fieldset className="full-span supplier-status">
+            <legend>Size and socioeconomic status</legend>
+            <p className="field-hint">
+              Used for the small business subcontracting plan. Record what the supplier represents
+              in SAM.gov for the NAICS code that fits the work, or its SBA certification. Without a
+              size, the supplier is counted as large.
+            </p>
+            <div className="form-grid">
+              <Field label="Business size">
+                <select name="businessSize" defaultValue={supplier?.businessSize ?? "UNKNOWN"}>
+                  <option value="UNKNOWN">Not recorded</option>
+                  <option value="SMALL">Small business</option>
+                  <option value="OTHER_THAN_SMALL">Other than small (large)</option>
+                </select>
+              </Field>
+              <Field label="NAICS code" optional hint="The size standard the status is based on.">
+                <input
+                  name="naics"
+                  defaultValue={supplier?.naics}
+                  maxLength={6}
+                  inputMode="numeric"
+                  pattern="\d{6}"
+                  placeholder="6 digits"
+                />
+              </Field>
+            </div>
+            <div className="checkbox-grid" role="group" aria-label="Socioeconomic status">
+              {SOCIOECONOMIC.map((status) => (
+                <label key={status} className="checkbox-line">
+                  <input
+                    type="checkbox"
+                    name="socioeconomic"
+                    value={status}
+                    defaultChecked={supplier?.socioeconomic.includes(status)}
+                  />
+                  {SOCIOECONOMIC_LABELS[status]}
+                </label>
+              ))}
+            </div>
+            <div className="form-grid">
+              <Field label="UEI" optional hint="SAM.gov Unique Entity ID, 12 characters.">
+                <input
+                  name="uei"
+                  defaultValue={supplier?.uei}
+                  maxLength={12}
+                  pattern="[A-Za-z0-9]{12}"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field label="Status checked on" optional>
+                <input
+                  name="statusVerifiedOn"
+                  type="date"
+                  defaultValue={supplier?.statusVerifiedOn ?? ""}
+                  max={isoDay()}
+                />
+              </Field>
+              <div className="full-span">
+                <Field
+                  label="Where the status comes from"
+                  optional
+                  hint="For example: SAM.gov representation, printout filed in the supplier folder."
+                >
+                  <input
+                    name="statusSource"
+                    defaultValue={supplier?.statusSource}
+                    maxLength={500}
+                  />
+                </Field>
+              </div>
+            </div>
+          </fieldset>
           <div className="full-span">
             <Field label="Verification evidence / reference">
               <textarea

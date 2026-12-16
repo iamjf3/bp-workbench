@@ -31,6 +31,11 @@ enum SupplierStrategy {
   MAINTAIN
   EXIT
 }
+enum BusinessSize {
+  SMALL
+  OTHER_THAN_SMALL
+  UNKNOWN
+}
 enum QuoteKind {
   QUOTE
   LTA
@@ -110,6 +115,11 @@ model Proposal {
   // Tracker-only details (scores, notes, checklist, rounds, board position). Everything above is shared.
   tracker Json @default("{}")
   bidType String @default("COMPETITIVE")
+  // The audit timeline: what the solicitation is, when pricing was frozen and when it was submitted.
+  solicitationReference String @default("")
+  pricingAsOf DateTime? @db.Date
+  submittedOn DateTime? @db.Date
+  submissionReference String @default("")
   notes String @default("")
   status WorkStatus @default(DRAFT)
   version Int @default(1)
@@ -133,6 +143,11 @@ model Bom {
   lastEditedBy User? @relation("BomEditor", fields:[lastEditedById], references:[id])
   status WorkStatus @default(DRAFT)
   version Int @default(1)
+  // Total proposal price for this configuration, for the small business plan. Not part of pricing.
+  proposalAmount Decimal? @db.Decimal(20,2)
+  // How the subcontracting goals were set and how small business sources were found (FAR 52.219-9(d)(4)-(5)).
+  goalMethod String @default("")
+  sourceMethod String @default("")
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   items BomItem[]
@@ -159,6 +174,11 @@ model BomItem {
   selectedQuoteId String?
   selectedQuote Quote? @relation(fields:[selectedQuoteId],references:[id])
   selectionReason String @default("")
+  // Price analysis and competition for the selected source (FAR 15.404-1(b), DFARS 252.244-7001).
+  sourcingBasis String @default("")
+  analysisMethod String @default("")
+  analysisNote String @default("")
+  justificationReference String @default("")
   rfqLinks RfqItemBom[]
   @@index([partNumber, revision])
   @@index([bomId,position])
@@ -172,6 +192,17 @@ model Supplier {
   eligibility Eligibility @default(NOT_VERIFIED)
   strategy SupplierStrategy @default(MAINTAIN)
   evidenceNote String @default("")
+  // Size and socioeconomic status for the small business plan, with where they come from.
+  businessSize BusinessSize @default(UNKNOWN)
+  socioeconomic Json @default("[]")
+  uei String @default("")
+  naics String @default("")
+  statusSource String @default("")
+  statusVerifiedOn DateTime? @db.Date
+  // Exclusion screening (SAM.gov, FAR 9.405), kept apart from local RFQ eligibility.
+  exclusionResult String @default("NOT_CHECKED")
+  exclusionCheckedOn DateTime? @db.Date
+  exclusionReference String @default("")
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   quotes Quote[]
 }
@@ -196,6 +227,11 @@ model Quote {
   freight Decimal @default(0) @db.Decimal(20,4)
   otherCharges Decimal @default(0) @db.Decimal(20,4)
   evidenceReference String
+  // receivedAt is when it was entered here; these are the dates on and of the supplier's document.
+  issuedDate DateTime? @db.Date
+  supplierReceivedOn DateTime? @db.Date
+  // For a historical price: where the earlier price was found fair and reasonable.
+  priorReasonablenessReference String @default("")
   receivedAt DateTime @default(now()) @db.Timestamptz(3)
   createdById String
   createdBy User @relation(fields:[createdById],references:[id])
@@ -281,6 +317,18 @@ model AuditEntry {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   @@index([createdAt])
   @@index([entityType,entityId])
+}
+
+// Commodity codes reported together as one line of the small business plan.
+model CommodityGroup {
+  id String @id @default(cuid())
+  name String @unique
+  codes Json @default("[]")
+  position Int @default(0)
+  version Int @default(1)
+  updatedById String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
 }
 
 // Tracker data with no workbench table of its own: action items, LTAs, tags, types, settings,

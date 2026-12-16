@@ -25,6 +25,12 @@ export type Proposal = {
   createdAt: string;
   updatedAt: string;
   notes: string;
+  /** The solicitation (RFP or RFQ) number or document reference. */
+  solicitationReference: string;
+  /** The date pricing was frozen for this proposal; checks of quote validity use it. */
+  pricingAsOf: string | null;
+  submittedOn: string | null;
+  submissionReference: string;
 };
 export type BomItem = {
   id: string;
@@ -41,6 +47,12 @@ export type BomItem = {
   qualityClauses: string[];
   selectedQuoteId: string | null;
   selectionReason: string;
+  sourcingBasis: SourcingBasis | "";
+  analysisMethod: AnalysisMethod | "";
+  /** The comparison made and the conclusion that the price is fair and reasonable. */
+  analysisNote: string;
+  /** Where a sole, single or directed source justification and its approval are kept. */
+  justificationReference: string;
   coverage: "MAKE" | "UNPRICED" | "QUOTE" | "LTA" | "HISTORICAL";
   selectedCost: string | null;
   recommendedQuoteId: string | null;
@@ -59,6 +71,10 @@ export type Bom = {
   materialTotal: string;
   currency: string | null;
   lastEditedById: string | null;
+  /** The total proposal price for this configuration, entered for the small business plan. */
+  proposalAmount: string | null;
+  goalMethod: string;
+  sourceMethod: string;
   quoteCoverage: number;
   historicalCoverage: number;
 };
@@ -70,6 +86,65 @@ export type Supplier = {
   eligibility: "ELIGIBLE" | "ON_HOLD" | "NOT_VERIFIED";
   strategy: "GROW" | "MAINTAIN" | "EXIT";
   evidenceNote: string;
+  /** Size under the NAICS code that applies to the work, from the supplier's representation. */
+  businessSize: BusinessSize;
+  /** Socioeconomic statuses the supplier represents or is certified for. */
+  socioeconomic: Socioeconomic[];
+  uei: string;
+  naics: string;
+  /** Where the size and status come from, for example a SAM.gov representation or an SBA certificate. */
+  statusSource: string;
+  /** When someone last checked that source. */
+  statusVerifiedOn: string | null;
+  exclusionResult: ExclusionResult;
+  exclusionCheckedOn: string | null;
+  exclusionReference: string;
+};
+export const EXCLUSION_RESULTS = ["NOT_CHECKED", "NO_EXCLUSIONS", "ACTIVE_EXCLUSION"] as const;
+export type ExclusionResult = (typeof EXCLUSION_RESULTS)[number];
+/** How a source was chosen. Sole, single and directed sources need a written justification. */
+export const SOURCING_BASES = {
+  COMPETITIVE: "Competitive (two or more comparable quotes)",
+  SOLE_SOURCE: "Sole source (only one supplier can provide it)",
+  SINGLE_SOURCE: "Single source (one chosen from several possible)",
+  DIRECTED_SOURCE: "Directed by the customer",
+  LTA: "Long-term agreement",
+  CATALOG: "Catalog or published market price",
+  HISTORICAL: "Historical price",
+} as const;
+export type SourcingBasis = keyof typeof SOURCING_BASES;
+/** Price analysis techniques, after FAR 15.404-1(b)(2). */
+export const ANALYSIS_METHODS = {
+  QUOTE_COMPARISON: "Comparison of quotes received",
+  PRIOR_PRICE: "Comparison with prior prices paid or proposed",
+  CATALOG_MARKET: "Comparison with catalog, published or market prices",
+  MARKET_RESEARCH: "Comparison with prices found in market research",
+  PARAMETRIC: "Parametric estimate or rough yardstick",
+  INDEPENDENT_ESTIMATE: "Comparison with an independent estimate",
+  COST_ANALYSIS: "Cost analysis of the supplier's cost data",
+  LTA_PRICE: "Price set by a long-term agreement already found reasonable",
+} as const;
+export type AnalysisMethod = keyof typeof ANALYSIS_METHODS;
+export type BusinessSize = "SMALL" | "OTHER_THAN_SMALL" | "UNKNOWN";
+export const SOCIOECONOMIC = [
+  "VOSB",
+  "SDVOSB",
+  "HUBZONE",
+  "SDB",
+  "WOSB",
+  "ANC",
+  "INDIAN_TRIBE",
+] as const;
+export type Socioeconomic = (typeof SOCIOECONOMIC)[number];
+/** Commodity codes reported together as one line of the small business plan. */
+export type CommodityGroup = {
+  id: string;
+  name: string;
+  codes: string[];
+  position: number;
+  version: number;
+  updatedAt: string;
+  updatedBy: string | null;
 };
 export type PriceTier = { min: string; max: string | null; unitPrice: string };
 export type Quote = {
@@ -91,6 +166,11 @@ export type Quote = {
   freight: string;
   otherCharges: string;
   evidenceReference: string;
+  /** The date on the supplier's document. */
+  issuedDate: string | null;
+  /** When the supplier's response arrived. receivedAt is when it was entered here. */
+  supplierReceivedOn: string | null;
+  priorReasonablenessReference: string;
   receivedAt: string;
   createdById: string;
   agreementId: string | null;
@@ -134,6 +214,7 @@ export type Review = {
   status: "PENDING" | "PASSED" | "RETURNED" | "STALE";
   notes: string;
   createdAt: string;
+  decidedAt: string | null;
 };
 export type Notification = {
   id: string;
@@ -161,6 +242,7 @@ export type Workspace = {
   agreements: AgreementOption[];
   boms: Bom[];
   suppliers: Supplier[];
+  commodityGroups: CommodityGroup[];
   quotes: Quote[];
   rfqs: Rfq[];
   reviews: Review[];

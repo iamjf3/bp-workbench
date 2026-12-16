@@ -4,6 +4,8 @@ import { useState, type ReactNode } from "react";
 import type { Bom, BomItem, Proposal, Rfq } from "@/shared/contracts";
 import type { PageProps } from "./workbench";
 import { Badge, EmptyState, Icon, Progress, downloadContent, formatDate, label, money } from "./ui";
+import { SmallBusinessPlanPanel } from "./small-business-plan";
+import { AuditExportPanel } from "./audit-export";
 
 function PageHeading({
   eyebrow,
@@ -759,8 +761,10 @@ export function ProposalWorkspace(
         {[
           ["work", "BOM workspace"],
           ["details", "Proposal details"],
+          ["sbplan", "Small business plan"],
           ["evidence", "Quotes & pricing history"],
           ["reviews", "Review history"],
+          ["audit", "Audit & export"],
         ].map(([id, title]) => (
           <button
             key={id}
@@ -775,6 +779,51 @@ export function ProposalWorkspace(
           </button>
         ))}
       </div>
+      {page === "sbplan" ? (
+        bom ? (
+          <>
+            {boms.length > 1 ? (
+              <div className="bom-selector">
+                <span className="section-kicker">PLAN FOR BOM / CONFIGURATION</span>
+                <div className="bom-options">
+                  {boms.map((row) => (
+                    <button
+                      type="button"
+                      key={row.id}
+                      className={`bom-option${bom.id === row.id ? " selected" : ""}`}
+                      aria-pressed={bom.id === row.id}
+                      onClick={() => onSelectBom(row.id)}
+                    >
+                      <span>
+                        <strong>{row.name}</strong>
+                        <small className="mono">{row.number}</small>
+                      </span>
+                      <span>
+                        <small>{row.completion}% covered</small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            <SmallBusinessPlanPanel
+              data={data}
+              act={act}
+              proposal={proposal}
+              bom={bom}
+              canEdit={canEdit}
+            />
+          </>
+        ) : (
+          <section className="panel" id="page-sbplan" role="tabpanel" aria-labelledby="tab-sbplan">
+            <EmptyState
+              title="Add a BOM first"
+              detail="The small business plan is worked out from the suppliers selected on a BOM."
+            />
+          </section>
+        )
+      ) : null}
+      {page === "audit" ? <AuditExportPanel proposal={proposal} changes={data.changes} /> : null}
       {page === "details" ? (
         <section className="panel" id="page-details" role="tabpanel" aria-labelledby="tab-details">
           <header className="panel-header">
@@ -1803,6 +1852,7 @@ export function SuppliersPage(props: PageProps) {
                   <th>RFQ eligibility</th>
                   <th>Strategy</th>
                   <th>Commodity codes</th>
+                  <th>Size &amp; status</th>
                   <th>Evidence / reference</th>
                   <th>
                     <span className="sr-only">Manage</span>
@@ -1823,6 +1873,33 @@ export function SuppliersPage(props: PageProps) {
                     </td>
                     <td>{label(supplier.strategy)}</td>
                     <td>{supplier.commodityCodes.join(", ") || "Not assigned"}</td>
+                    <td>
+                      <Badge tone={supplier.businessSize === "UNKNOWN" ? "amber" : "neutral"}>
+                        {supplier.businessSize === "UNKNOWN"
+                          ? "Size not recorded"
+                          : supplier.businessSize === "SMALL"
+                            ? "Small"
+                            : "Large"}
+                      </Badge>
+                      {supplier.socioeconomic.length ? (
+                        <span className="cell-sub">
+                          {supplier.socioeconomic
+                            .map((status) =>
+                              status === "HUBZONE"
+                                ? "HUBZone"
+                                : status === "INDIAN_TRIBE"
+                                  ? "Indian tribe"
+                                  : status,
+                            )
+                            .join(" · ")}
+                        </span>
+                      ) : null}
+                      <span className="cell-sub">
+                        {supplier.statusVerifiedOn
+                          ? `Checked ${formatDate(supplier.statusVerifiedOn)}`
+                          : "Not checked"}
+                      </span>
+                    </td>
                     <td className="reference-cell">
                       {supplier.evidenceNote || "No verification reference"}
                     </td>
@@ -1833,7 +1910,7 @@ export function SuppliersPage(props: PageProps) {
                           type="button"
                           onClick={() => open({ type: "supplier", supplierId: supplier.id })}
                         >
-                          Manage eligibility
+                          Manage supplier
                         </button>
                       ) : (
                         <span className="muted">Manager-managed</span>

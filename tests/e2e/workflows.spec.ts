@@ -167,7 +167,7 @@ test("real users can intake, structure, source, export and independently complet
   await managerPage
     .getByRole("row")
     .filter({ hasText: supplierName })
-    .getByRole("button", { name: "Manage eligibility" })
+    .getByRole("button", { name: "Manage supplier" })
     .click();
   let managerDialog = managerPage.getByRole("dialog");
   await managerDialog.getByLabel("Local RFQ eligibility").selectOption("ELIGIBLE");

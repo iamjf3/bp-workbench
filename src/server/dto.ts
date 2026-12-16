@@ -1,5 +1,17 @@
 import type { BomItem as DbItem, Quote as DbQuote, Supplier as DbSupplier } from "@prisma/client";
-import type { BomItem, Quote, Supplier } from "@/shared/contracts";
+import {
+  ANALYSIS_METHODS,
+  EXCLUSION_RESULTS,
+  SOCIOECONOMIC,
+  SOURCING_BASES,
+  type AnalysisMethod,
+  type ExclusionResult,
+  type SourcingBasis,
+  type BomItem,
+  type Quote,
+  type Socioeconomic,
+  type Supplier,
+} from "@/shared/contracts";
 import { hierarchyLevel } from "@/domain/sourcing";
 import { compatibleQuote, quoteCost, recommendQuote } from "@/domain/commercial";
 
@@ -15,6 +27,19 @@ export function supplierDto(value: DbSupplier): Supplier {
     eligibility: value.eligibility,
     strategy: value.strategy,
     evidenceNote: value.evidenceNote,
+    businessSize: value.businessSize,
+    socioeconomic: strings(value.socioeconomic).filter((item): item is Socioeconomic =>
+      (SOCIOECONOMIC as readonly string[]).includes(item),
+    ),
+    uei: value.uei,
+    naics: value.naics,
+    statusSource: value.statusSource,
+    statusVerifiedOn: value.statusVerifiedOn && dateOnly(value.statusVerifiedOn),
+    exclusionResult: (EXCLUSION_RESULTS as readonly string[]).includes(value.exclusionResult)
+      ? (value.exclusionResult as ExclusionResult)
+      : "NOT_CHECKED",
+    exclusionCheckedOn: value.exclusionCheckedOn && dateOnly(value.exclusionCheckedOn),
+    exclusionReference: value.exclusionReference,
   };
 }
 export function quoteDto(value: DbQuote): Quote {
@@ -37,6 +62,9 @@ export function quoteDto(value: DbQuote): Quote {
     freight: value.freight.toString(),
     otherCharges: value.otherCharges.toString(),
     evidenceReference: value.evidenceReference,
+    issuedDate: value.issuedDate && dateOnly(value.issuedDate),
+    supplierReceivedOn: value.supplierReceivedOn && dateOnly(value.supplierReceivedOn),
+    priorReasonablenessReference: value.priorReasonablenessReference,
     receivedAt: value.receivedAt.toISOString(),
     createdById: value.createdById,
     agreementId: value.agreementId,
@@ -47,6 +75,10 @@ export function itemDto(
   items: DbItem[],
   quotes: Quote[],
   suppliers: Supplier[],
+  /** Already worked out by the caller, for a large BOM. */
+  level?: number,
+  /** The date validity is judged on: today, or a proposal's pricing date in its audit snapshot. */
+  asOf = new Date(),
 ): BomItem {
   const base = {
     id: value.id,
@@ -58,16 +90,24 @@ export function itemDto(
     commodityCode: value.commodityCode,
     sourceType: value.sourceType,
     parentId: value.parentId,
-    level: hierarchyLevel(value.id, items),
+    level: level ?? hierarchyLevel(value.id, items),
     quantity: value.quantity.toString(),
     qualityClauses: strings(value.qualityClauses),
     selectedQuoteId: value.selectedQuoteId,
     selectionReason: value.selectionReason,
+    sourcingBasis: (value.sourcingBasis in SOURCING_BASES ? value.sourcingBasis : "") as
+      | SourcingBasis
+      | "",
+    analysisMethod: (value.analysisMethod in ANALYSIS_METHODS ? value.analysisMethod : "") as
+      | AnalysisMethod
+      | "",
+    analysisNote: value.analysisNote,
+    justificationReference: value.justificationReference,
   };
   const selected = quotes.find((quote) => quote.id === value.selectedQuoteId);
   const valid =
     selected &&
-    compatibleQuote(selected, base) &&
+    compatibleQuote(selected, base, asOf) &&
     suppliers.some(
       (supplier) => supplier.id === selected.supplierId && supplier.eligibility === "ELIGIBLE",
     );
@@ -78,7 +118,7 @@ export function itemDto(
     selectedCost: value.sourceType === "BUY" ? cost?.total || null : null,
     recommendedQuoteId:
       value.sourceType === "BUY"
-        ? recommendQuote(quotes, base, base.quantity, suppliers)?.id || null
+        ? recommendQuote(quotes, base, base.quantity, suppliers, asOf)?.id || null
         : null,
   };
 }

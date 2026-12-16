@@ -1,7 +1,16 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Bom, Prisma, User } from "@prisma/client";
 import { z } from "zod";
-import type { ActionResult } from "@/shared/contracts";
+import {
+  ANALYSIS_METHODS,
+  EXCLUSION_RESULTS,
+  SOCIOECONOMIC,
+  SOURCING_BASES,
+  type ActionResult,
+  type AnalysisMethod,
+  type SourcingBasis,
+} from "@/shared/contracts";
+const RESTRICTED: string[] = ["SOLE_SOURCE", "SINGLE_SOURCE", "DIRECTED_SOURCE"];
 import {
   compatibleQuote,
   deriveBomMetrics,
@@ -25,6 +34,7 @@ import {
   refreshProposal,
 } from "./tracker/cards";
 import { removeCard } from "./tracker/ops";
+import { isPlaceholder } from "@/domain/auditChecks";
 
 const text = (max = 200) => z.string().trim().max(max);
 const required = (max = 200) => text(max).min(1, "Complete all required fields.");
@@ -95,6 +105,9 @@ const quoteSchema = z
     freight: decimal,
     otherCharges: decimal,
     evidenceReference: required(2000),
+    issuedDate: date.nullable().optional(),
+    supplierReceivedOn: date.nullable().optional(),
+    priorReasonablenessReference: text(1000).optional(),
     // Agreement prices only: the LTA they belong to, or details for a new one.
     agreementId: id.optional(),
     agreementSignedDate: date.optional(),
@@ -108,6 +121,67 @@ const ownershipSchema = z
     (value) => Boolean(value.proposalId) !== Boolean(value.bomId),
     "Choose either a proposal or a BOM.",
   );
+
+/** Size and status for the small business plan, with where they come from (FAR 19.703(b)). */
+const pastDate = date.refine(
+  (value) => value <= dateOnly(new Date()),
+  "The check date can't be in the future.",
+);
+/** Supplier size, status and exclusion fields, without defaults so an update can leave them alone. */
+const statusFields = {
+  businessSize: z.enum(["SMALL", "OTHER_THAN_SMALL", "UNKNOWN"]),
+  socioeconomic: z
+    .array(z.enum(SOCIOECONOMIC))
+    .max(SOCIOECONOMIC.length)
+    .transform((value) => [...new Set(value)].sort()),
+  uei: text(12)
+    .transform((value) => value.toUpperCase())
+    .refine((value) => !value || /^[A-Z0-9]{12}$/.test(value), "A UEI is 12 letters and numbers."),
+  naics: text(6).refine((value) => !value || /^\d{6}$/.test(value), "A NAICS code is six digits."),
+  statusSource: text(500),
+  exclusionResult: z.enum(EXCLUSION_RESULTS),
+  exclusionCheckedOn: pastDate.nullable(),
+  exclusionReference: text(500),
+  statusVerifiedOn: pastDate.nullable(),
+};
+const supplierStatus = {
+  businessSize: statusFields.businessSize.default("UNKNOWN"),
+  socioeconomic: statusFields.socioeconomic.default([]),
+  uei: statusFields.uei.default(""),
+  naics: statusFields.naics.default(""),
+  statusSource: statusFields.statusSource.default(""),
+  exclusionResult: statusFields.exclusionResult.default("NOT_CHECKED"),
+  exclusionCheckedOn: statusFields.exclusionCheckedOn.default(null),
+  exclusionReference: statusFields.exclusionReference.default(""),
+  statusVerifiedOn: statusFields.statusVerifiedOn.default(null),
+};
+function statusData(input: { statusVerifiedOn: string | null; exclusionCheckedOn: string | null }) {
+  return {
+    statusVerifiedOn: input.statusVerifiedOn ? asDate(input.statusVerifiedOn) : null,
+    exclusionCheckedOn: input.exclusionCheckedOn ? asDate(input.exclusionCheckedOn) : null,
+  };
+}
+const statusOf = (supplier: {
+  businessSize: string;
+  socioeconomic: unknown;
+  uei: string;
+  naics: string;
+  statusSource: string;
+  statusVerifiedOn: Date | null;
+  exclusionResult: string;
+  exclusionCheckedOn: Date | null;
+  exclusionReference: string;
+}) => ({
+  businessSize: supplier.businessSize,
+  socioeconomic: strings(supplier.socioeconomic),
+  uei: supplier.uei,
+  naics: supplier.naics,
+  statusSource: supplier.statusSource,
+  statusVerifiedOn: supplier.statusVerifiedOn && dateOnly(supplier.statusVerifiedOn),
+  exclusionResult: supplier.exclusionResult,
+  exclusionCheckedOn: supplier.exclusionCheckedOn && dateOnly(supplier.exclusionCheckedOn),
+  exclusionReference: supplier.exclusionReference,
+});
 
 function ownBom(user: User, bom: Pick<Bom, "assigneeId">) {
   if (user.role !== "MANAGER" && bom.assigneeId !== user.id)
@@ -152,7 +226,27 @@ const proposalFields = {
   category: id,
   kickoffDate: date.nullable(),
   partNumber: text(400),
+  solicitationReference: text(200).optional(),
+  pricingAsOf: date.nullable().optional(),
+  submittedOn: date.nullable().optional(),
+  submissionReference: text(500).optional(),
 };
+/** Optional dates of the audit timeline, as database values. Unset stays as it was. */
+function timeline(input: { pricingAsOf?: string | null; submittedOn?: string | null }) {
+  const today = dateOnly(new Date());
+  if (input.submittedOn && input.submittedOn > today)
+    throw new AppError("The submission date can't be in the future.");
+  if (input.pricingAsOf && input.submittedOn && input.pricingAsOf > input.submittedOn)
+    throw new AppError("Pricing can't be frozen after the proposal was submitted.");
+  return {
+    ...(input.pricingAsOf === undefined
+      ? {}
+      : { pricingAsOf: input.pricingAsOf ? asDate(input.pricingAsOf) : null }),
+    ...(input.submittedOn === undefined
+      ? {}
+      : { submittedOn: input.submittedOn ? asDate(input.submittedOn) : null }),
+  };
+}
 // A contract that isn't on record yet can be entered along with its proposal.
 const contractFields = {
   contractId: id.optional(),
@@ -241,7 +335,15 @@ async function execute(
         "Choose a contract or enter a new one.",
       )
       .parse(payload);
-    const { contract, contractId, kickoffDate, materialDueDate, ...details } = input;
+    const {
+      contract,
+      contractId,
+      kickoffDate,
+      materialDueDate,
+      pricingAsOf,
+      submittedOn,
+      ...details
+    } = input;
     await assertNumberFree(tx, input.number);
     await assertCategory(tx, input.category);
     const proposal = await tx.proposal.create({
@@ -250,6 +352,7 @@ async function execute(
         contractId: await resolveContract(tx, user, input.customer, { contract, contractId }),
         materialDueDate: asDate(materialDueDate),
         kickoffDate: asDate(kickoffDate ?? dateOnly(new Date())),
+        ...timeline({ pricingAsOf, submittedOn }),
         ownerId: user.role === "ANALYST" ? user.id : null,
       },
     });
@@ -282,8 +385,28 @@ async function execute(
     if (!proposal) throw new AppError("Proposal not found.", 404);
     if (user.role !== "MANAGER" && proposal.ownerId !== user.id)
       throw new AppError("Only the proposal owner or a manager can edit proposal details.", 403);
-    const { proposalId, expectedVersion, materialDueDate, kickoffDate, contract, ...details } =
-      input;
+    const {
+      proposalId,
+      expectedVersion,
+      materialDueDate,
+      kickoffDate,
+      contract,
+      pricingAsOf,
+      submittedOn,
+      ...details
+    } = input;
+    // Check the dates as they will be after this edit, including the one that isn't changing.
+    timeline({
+      pricingAsOf:
+        pricingAsOf === undefined
+          ? proposal.pricingAsOf && dateOnly(proposal.pricingAsOf)
+          : pricingAsOf,
+      submittedOn:
+        submittedOn === undefined
+          ? proposal.submittedOn && dateOnly(proposal.submittedOn)
+          : submittedOn,
+    });
+    const dates = timeline({ pricingAsOf, submittedOn });
     const current = input.contractId ?? proposal.contractId ?? undefined;
     const contractId =
       contract || current
@@ -307,6 +430,7 @@ async function execute(
             ...(kickoffDate === undefined
               ? {}
               : { kickoffDate: kickoffDate ? asDate(kickoffDate) : null }),
+            ...dates,
             version: { increment: 1 },
           },
         })
@@ -326,6 +450,16 @@ async function execute(
       lines.push(["partNumber", `Part number set to ${input.partNumber || "the BOM’s"}`]);
     if (changed(input.category, proposal.category))
       lines.push(["category", "Proposal type changed"]);
+    if (changed(pricingAsOf, proposal.pricingAsOf && dateOnly(proposal.pricingAsOf)))
+      lines.push([
+        "dates",
+        pricingAsOf ? `Pricing frozen as of ${pricingAsOf}` : "Pricing date removed",
+      ]);
+    if (changed(submittedOn, proposal.submittedOn && dateOnly(proposal.submittedOn)))
+      lines.push([
+        "dates",
+        submittedOn ? `Submitted on ${submittedOn}` : "Submission date removed",
+      ]);
     await logCard(tx, user, proposal.id, ...lines);
     await audit(
       tx,
@@ -333,7 +467,13 @@ async function execute(
       "PROPOSAL_UPDATED",
       "Proposal",
       proposal.id,
-      { version: proposal.version },
+      {
+        version: proposal.version,
+        pricingAsOf: proposal.pricingAsOf && dateOnly(proposal.pricingAsOf),
+        submittedOn: proposal.submittedOn && dateOnly(proposal.submittedOn),
+        submissionReference: proposal.submissionReference,
+        solicitationReference: proposal.solicitationReference,
+      },
       input,
     );
     await notify(
@@ -407,7 +547,16 @@ async function execute(
     const item = existing
       ? await tx.bomItem.update({
           where: { id: existing.id },
-          data: { ...fields, selectedQuoteId: null, selectionReason: "" },
+          // Everything said about the old source goes with it.
+          data: {
+            ...fields,
+            selectedQuoteId: null,
+            selectionReason: "",
+            sourcingBasis: "",
+            analysisMethod: "",
+            analysisNote: "",
+            justificationReference: "",
+          },
         })
       : await tx.bomItem.create({
           data: {
@@ -564,10 +713,11 @@ async function execute(
         email: z.string().trim().email().max(254),
         commodityCodes,
         evidenceNote: text(4000).default(""),
+        ...supplierStatus,
       })
       .strict()
       .parse(payload);
-    const supplier = await tx.supplier.create({ data: input });
+    const supplier = await tx.supplier.create({ data: { ...input, ...statusData(input) } });
     await audit(tx, user, "SUPPLIER_CREATED_UNVERIFIED", "Supplier", supplier.id, undefined, input);
     await notify(
       tx,
@@ -596,13 +746,69 @@ async function execute(
           5,
           "Record the evidence supporting this eligibility decision.",
         ),
+        ...z.object(statusFields).partial().shape,
+        // What the form showed when it opened. A save from an outdated form is refused.
+        expected: z
+          .object({
+            eligibility: z.string(),
+            exclusionResult: z.string(),
+            exclusionCheckedOn: z.string().nullable(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .parse(payload);
     const supplier = await tx.supplier.findUnique({ where: { id: input.supplierId } });
     if (!supplier) throw new AppError("Supplier not found.", 404);
-    const { supplierId, ...details } = input;
-    await tx.supplier.update({ where: { id: supplierId }, data: details });
+    if (
+      input.expected &&
+      (input.expected.eligibility !== supplier.eligibility ||
+        input.expected.exclusionResult !== supplier.exclusionResult ||
+        input.expected.exclusionCheckedOn !==
+          (supplier.exclusionCheckedOn && dateOnly(supplier.exclusionCheckedOn)))
+    )
+      throw conflict();
+    // Fields left out keep their stored values: an older form can't erase a recorded exclusion.
+    const before = statusOf(supplier);
+    const { supplierId, expected: _expected, ...given } = input;
+    void _expected;
+    const merged = {
+      ...before,
+      ...Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined)),
+    } as typeof before & typeof given;
+    if (merged.exclusionResult === "ACTIVE_EXCLUSION" && input.eligibility === "ELIGIBLE")
+      throw new AppError("A supplier with an active exclusion can't be eligible. Put it on hold.");
+    const details = {
+      eligibility: input.eligibility,
+      strategy: input.strategy,
+      commodityCodes: input.commodityCodes,
+      evidenceNote: input.evidenceNote,
+      businessSize: merged.businessSize,
+      socioeconomic: merged.socioeconomic,
+      uei: merged.uei,
+      naics: merged.naics,
+      statusSource: merged.statusSource,
+      exclusionResult: merged.exclusionResult,
+      exclusionReference: merged.exclusionReference,
+    };
+    const dates = statusData({
+      statusVerifiedOn: merged.statusVerifiedOn,
+      exclusionCheckedOn: merged.exclusionCheckedOn,
+    });
+    await tx.supplier.update({ where: { id: supplierId }, data: { ...details, ...dates } });
+    const after = statusOf({ ...details, ...dates });
+    if (JSON.stringify(before) !== JSON.stringify(after))
+      await audit(
+        tx,
+        user,
+        "SUPPLIER_STATUS_UPDATED",
+        "Supplier",
+        supplier.id,
+        before,
+        after,
+        merged.statusSource,
+      );
     if (supplier.eligibility !== input.eligibility) {
       const affected = await tx.bom.findMany({
         where: { items: { some: { selectedQuote: { supplierId } } } },
@@ -646,11 +852,171 @@ async function execute(
       message: "Supplier eligibility saved. Affected BOM reviews must be repeated.",
     };
   }
+  if (action === "setProposalAmount") {
+    // Not part of BOM pricing, so it doesn't reopen reviews. A stale form is caught by `expected`.
+    const input = z
+      .object({
+        bomId: id,
+        amount: z
+          .string()
+          .trim()
+          .regex(/^\d{1,15}(\.\d{1,2})?$/, "Enter the amount in dollars and cents, without commas.")
+          .nullable(),
+        expected: z.string().nullable(),
+      })
+      .strict()
+      .parse(payload);
+    const bom = await tx.bom.findUnique({ where: { id: input.bomId } });
+    if (!bom) throw new AppError("BOM not found.", 404);
+    ownBom(user, bom);
+    const current = bom.proposalAmount?.toFixed(2) ?? null;
+    if (current !== input.expected) throw conflict();
+    await tx.bom.update({ where: { id: bom.id }, data: { proposalAmount: input.amount } });
+    await audit(
+      tx,
+      user,
+      "PROPOSAL_AMOUNT_SET",
+      "Bom",
+      bom.id,
+      { proposalAmount: current },
+      { proposalAmount: input.amount },
+    );
+    return {
+      ok: true,
+      message: input.amount ? "Total proposal amount saved." : "Total proposal amount cleared.",
+    };
+  }
+  if (action === "savePlanMethods") {
+    const input = z
+      .object({
+        bomId: id,
+        goalMethod: text(8000),
+        sourceMethod: text(8000),
+        expected: z.object({ goalMethod: z.string(), sourceMethod: z.string() }).strict(),
+      })
+      .strict()
+      .parse(payload);
+    const bom = await tx.bom.findUnique({ where: { id: input.bomId } });
+    if (!bom) throw new AppError("BOM not found.", 404);
+    ownBom(user, bom);
+    if (
+      bom.goalMethod !== input.expected.goalMethod ||
+      bom.sourceMethod !== input.expected.sourceMethod
+    )
+      throw conflict();
+    await tx.bom.update({
+      where: { id: bom.id },
+      data: { goalMethod: input.goalMethod, sourceMethod: input.sourceMethod },
+    });
+    await audit(
+      tx,
+      user,
+      "PLAN_METHODS_SAVED",
+      "Bom",
+      bom.id,
+      { goalMethod: bom.goalMethod, sourceMethod: bom.sourceMethod },
+      { goalMethod: input.goalMethod, sourceMethod: input.sourceMethod },
+    );
+    return { ok: true, message: "Plan methods saved." };
+  }
+  if (action === "saveCommodityGroup") {
+    const input = z
+      .object({
+        groupId: id.optional(),
+        expectedVersion: version.optional(),
+        name: required(120),
+        codes: commodityCodes.refine(
+          (value) => value.length > 0,
+          "Add at least one commodity code.",
+        ),
+        position: z.number().int().min(0).max(10000).optional(),
+      })
+      .strict()
+      .refine((value) => !value.groupId || value.expectedVersion, "Reload and try again.")
+      .parse(payload);
+    const clash = await tx.commodityGroup.findFirst({
+      where: {
+        name: { equals: input.name, mode: "insensitive" },
+        NOT: input.groupId ? { id: input.groupId } : undefined,
+      },
+    });
+    if (clash) throw new AppError(`There is already a group called “${clash.name}”.`);
+    if (!input.groupId) {
+      if ((await tx.commodityGroup.count()) >= 500)
+        throw new AppError("There are already 500 commodity groups. Combine or remove some first.");
+      const last = await tx.commodityGroup.aggregate({ _max: { position: true } });
+      const group = await tx.commodityGroup.create({
+        data: {
+          name: input.name,
+          codes: input.codes,
+          position: input.position ?? (last._max.position ?? -1) + 1,
+          updatedById: user.id,
+        },
+      });
+      await audit(tx, user, "COMMODITY_GROUP_CREATED", "CommodityGroup", group.id, undefined, {
+        name: group.name,
+        codes: input.codes,
+      });
+      return { ok: true, message: `Group “${group.name}” added.`, data: { groupId: group.id } };
+    }
+    const group = await tx.commodityGroup.findUnique({ where: { id: input.groupId } });
+    if (!group) throw new AppError("This group was removed by someone else.", 404);
+    const updated = await tx.commodityGroup.updateMany({
+      where: { id: group.id, version: input.expectedVersion },
+      data: {
+        name: input.name,
+        codes: input.codes,
+        ...(input.position === undefined ? {} : { position: input.position }),
+        version: { increment: 1 },
+        updatedById: user.id,
+      },
+    });
+    if (updated.count !== 1) throw conflict();
+    await audit(
+      tx,
+      user,
+      "COMMODITY_GROUP_UPDATED",
+      "CommodityGroup",
+      group.id,
+      { name: group.name, codes: strings(group.codes), position: group.position },
+      { name: input.name, codes: input.codes, position: input.position ?? group.position },
+    );
+    return { ok: true, message: `Group “${input.name}” saved.` };
+  }
+  if (action === "deleteCommodityGroup") {
+    const input = z.object({ groupId: id, expectedVersion: version }).strict().parse(payload);
+    const group = await tx.commodityGroup.findUnique({ where: { id: input.groupId } });
+    if (!group) return { ok: true, message: "That group was already removed." };
+    if (
+      (
+        await tx.commodityGroup.deleteMany({
+          where: { id: group.id, version: input.expectedVersion },
+        })
+      ).count !== 1
+    )
+      throw conflict();
+    await audit(tx, user, "COMMODITY_GROUP_DELETED", "CommodityGroup", group.id, {
+      name: group.name,
+      codes: strings(group.codes),
+    });
+    return {
+      ok: true,
+      message: `Group “${group.name}” removed. Its codes are listed on their own.`,
+    };
+  }
   if (action === "recordQuote") {
     const { agreementId, agreementSignedDate, agreementCountsTowardGoal, ...input } =
       quoteSchema.parse(payload);
     const commercialError = validateQuoteCommercial(input);
     if (commercialError) throw new AppError(commercialError);
+    const today = dateOnly(new Date());
+    const { issuedDate, supplierReceivedOn } = input;
+    if ((issuedDate && issuedDate > today) || (supplierReceivedOn && supplierReceivedOn > today))
+      throw new AppError("The quote and receipt dates can't be in the future.");
+    if (issuedDate && supplierReceivedOn && issuedDate > supplierReceivedOn)
+      throw new AppError("A quote can't arrive before the date on it.");
+    if (input.kind !== "HISTORICAL" && issuedDate && input.validThrough < issuedDate)
+      throw new AppError("The quote can't expire before the date on it.");
     const supplier = await tx.supplier.findUnique({ where: { id: input.supplierId } });
     if (!supplier) throw new AppError("Supplier not found.", 404);
     const linkedAgreementId =
@@ -668,6 +1034,9 @@ async function execute(
         ...input,
         agreementId: linkedAgreementId,
         validThrough: asDate(input.validThrough),
+        issuedDate: issuedDate ? asDate(issuedDate) : null,
+        supplierReceivedOn: supplierReceivedOn ? asDate(supplierReceivedOn) : null,
+        priorReasonablenessReference: input.priorReasonablenessReference ?? "",
         tiers: input.tiers as Prisma.InputJsonValue,
         createdById: user.id,
       },
@@ -714,8 +1083,23 @@ async function execute(
         quoteId: id,
         expectedVersion: version,
         reason: required(2000).min(5, "Explain why this source is appropriate."),
+        sourcingBasis: z
+          .enum(Object.keys(SOURCING_BASES) as [SourcingBasis])
+          .or(z.literal(""))
+          .default(""),
+        analysisMethod: z
+          .enum(Object.keys(ANALYSIS_METHODS) as [AnalysisMethod])
+          .or(z.literal(""))
+          .default(""),
+        analysisNote: text(4000).default(""),
+        justificationReference: text(500).default(""),
       })
       .strict()
+      .refine(
+        (value) =>
+          !RESTRICTED.includes(value.sourcingBasis) || !isPlaceholder(value.justificationReference),
+        "A sole, single or directed source needs the reference to its written justification.",
+      )
       .parse(payload);
     const item = await tx.bomItem.findUnique({ where: { id: input.bomItemId } });
     if (!item || item.sourceType !== "BUY") throw new AppError("Select a purchased BOM line.");
@@ -726,6 +1110,14 @@ async function execute(
     if (!quote || quote.supplier.eligibility !== "ELIGIBLE")
       throw new AppError("The supplier must be eligible before this quote can be selected.");
     const dto = quoteDto(quote);
+    if (
+      (input.sourcingBasis === "LTA" && quote.kind !== "LTA") ||
+      (input.sourcingBasis === "HISTORICAL" && quote.kind !== "HISTORICAL") ||
+      (input.analysisMethod === "LTA_PRICE" && quote.kind !== "LTA")
+    )
+      throw new AppError(
+        "The sourcing basis and price analysis method must match the kind of price selected.",
+      );
     if (!compatibleQuote(dto, { ...item, qualityClauses: strings(item.qualityClauses) }))
       throw new AppError(
         "The quote is expired or does not match this part revision and quality requirements. Record new supplier evidence or use a clearly identified historical record.",
@@ -747,7 +1139,14 @@ async function execute(
     const bom = await guardBom(tx, user, item.bomId, input.expectedVersion);
     await tx.bomItem.update({
       where: { id: item.id },
-      data: { selectedQuoteId: quote.id, selectionReason: input.reason },
+      data: {
+        selectedQuoteId: quote.id,
+        selectionReason: input.reason,
+        sourcingBasis: input.sourcingBasis,
+        analysisMethod: input.analysisMethod,
+        analysisNote: input.analysisNote,
+        justificationReference: input.justificationReference,
+      },
     });
     await refreshProposal(tx, user, bom.proposalId);
     await audit(
@@ -762,6 +1161,10 @@ async function execute(
         cost: quoteCost(dto, item.quantity.toString()),
         kind: quote.kind,
         bomVersion: bom.version,
+        sourcingBasis: input.sourcingBasis,
+        analysisMethod: input.analysisMethod,
+        analysisNote: input.analysisNote,
+        justificationReference: input.justificationReference,
       },
       input.reason,
     );
