@@ -148,7 +148,13 @@ if (command === "config") {
   console.log("cloudflare: applying database migrations…");
   run("npx", ["prisma", "migrate", "deploy"], { DATABASE_URL: migrationUrl });
   build();
-  run("npx", ["opennextjs-cloudflare", "deploy"]);
+  // OpenNext's deploy starts wrangler's local platform proxy, which refuses a Hyperdrive binding
+  // without a local connection string. Nothing connects to it during a deploy, so a stand-in is
+  // enough; the deployed Worker uses Hyperdrive.
+  run("npx", ["opennextjs-cloudflare", "deploy"], {
+    CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE:
+      "postgresql://deploy:unused@127.0.0.1:9/unused",
+  });
 } else if (command === "provision") {
   run("node", ["--import", "tsx", "scripts/provision-user.ts", ...process.argv.slice(3)], {
     DATABASE_URL: required("MIGRATION_DATABASE_URL"),
