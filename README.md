@@ -111,16 +111,20 @@ and the package is an organizing aid, not a government determination of any kind
 
 Each proposal has a **Packaging needed** switch, in the proposal header, on the Packaging tab and
 in Edit details. Turn it on and the Packaging tab lists the BOM's delivered (top-level) items.
-For each one, enter the height and weight with their units, the packaging supplier, the
-response date and how long the quote should stay valid, and the **packaging standard to quote
+For each one, enter the height and weight with their units, the response date and how long the quote should stay valid, and the **packaging standard to quote
 to**. The standard is required: write a specification (for example MIL-STD-2073-1 or
 ASTM D3951) or an instruction such as "please quote to the highest standard". Suggestions fill
 the field with one click and can be edited.
 
-Export request for a supplier downloads a CSV with every line and its standard; nothing is sent
+Packaging is quoted with one company. A manager chooses it on the Packaging tab (Choose company
+or Change), and every request goes to it. Changing the company moves requests that aren't priced
+yet to the new company; recorded prices stay with the company that gave them. The switch can be
+turned off at any stage of the proposal: entries are kept and come back when it is turned on.
+
+Export request downloads a CSV with every line and its standard; nothing is sent
 automatically. Record price stores the supplier's unit price, setup charge, currency, lead time,
 validity and quote reference. Packaging is priced on its own, separate from part quotes, and the
-tab totals current prices by currency. Changing an item's size, weight, standard or supplier
+tab totals current prices by currency. Changing an item's size, weight or standard
 clears a price recorded for the old request, and every change is in the audit history.
 
 ## Technology, in plain language

@@ -86,6 +86,8 @@ export type Supplier = {
   email: string;
   commodityCodes: string[];
   eligibility: "ELIGIBLE" | "ON_HOLD" | "NOT_VERIFIED";
+  /** The one company packaging is quoted with. */
+  packagingCompany: boolean;
   strategy: "GROW" | "MAINTAIN" | "EXIT";
   evidenceNote: string;
   /** Size under the NAICS code that applies to the work, from the supplier's representation. */

@@ -31,6 +31,7 @@ export function supplierDto(value: DbSupplier): Supplier {
     email: value.email,
     commodityCodes: strings(value.commodityCodes),
     eligibility: value.eligibility,
+    packagingCompany: value.packagingCompany,
     strategy: value.strategy,
     evidenceNote: value.evidenceNote,
     businessSize: value.businessSize,

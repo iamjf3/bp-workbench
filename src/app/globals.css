@@ -3442,3 +3442,24 @@ dialog.modal.is-closing::backdrop {
 .button-row.nowrap {
   flex-wrap: nowrap;
 }
+.packaging-company + .panel-body {
+  padding-top: 12px;
+}
+.packaging-company {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--surface-2);
+  border-block: 1px solid var(--line);
+}
+.packaging-company > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.packaging-company small {
+  color: var(--muted);
+}

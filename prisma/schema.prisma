@@ -206,6 +206,8 @@ model Supplier {
   exclusionResult String @default("NOT_CHECKED")
   exclusionCheckedOn DateTime? @db.Date
   exclusionReference String @default("")
+  // The one company packaging is quoted with. The server keeps at most one marked.
+  packagingCompany Boolean @default(false)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   quotes Quote[]
   packagingRequests PackagingRequest[]

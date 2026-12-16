@@ -59,6 +59,10 @@ export function PackagingPanel({ data, act, proposal, bom, boms, onSelectBom }: 
     .filter((row): row is PackagingRequest => !!row);
   const supplierName = (id: string) =>
     data.suppliers.find((row) => row.id === id)?.name ?? "Unknown supplier";
+  // Packaging is quoted with one company, chosen by a manager.
+  const company = data.suppliers.find((row) => row.packagingCompany);
+  const [choosing, setChoosing] = useState(false);
+  const kept = data.packaging.filter((row) => row.proposalId === proposal.id).length;
   const totals = new Map<string, bigint>();
   for (const item of delivered) {
     const request = byItem.get(item.id);
@@ -88,7 +92,7 @@ export function PackagingPanel({ data, act, proposal, bom, boms, onSelectBom }: 
     }
   }
 
-  async function exportFor(supplierId: string) {
+  async function exportRequests(supplierId: string) {
     const rows = delivered
       .map((item) => ({ item, request: byItem.get(item.id) }))
       .filter(
@@ -156,7 +160,7 @@ export function PackagingPanel({ data, act, proposal, bom, boms, onSelectBom }: 
     }
   }
 
-  const supplierIds = [...new Set(requests.map((request) => request.supplierId))];
+  const toSend = company ? requests.filter((row) => row.supplierId === company.id).length : 0;
   return (
     <div className="sbp-page" id="page-packaging" role="tabpanel" aria-labelledby="tab-packaging">
       <section className="panel">
@@ -168,7 +172,11 @@ export function PackagingPanel({ data, act, proposal, bom, boms, onSelectBom }: 
           <Switch
             checked={proposal.packagingRequired}
             label="Packaging needed"
-            hint={canToggle ? undefined : "The proposal owner or a manager can change this."}
+            hint={
+              canToggle
+                ? "Turn off at any time; entries are kept."
+                : "The proposal owner or a manager can change this."
+            }
             disabled={!canToggle}
             busy={busy}
             onChange={(value) =>
@@ -190,7 +198,11 @@ export function PackagingPanel({ data, act, proposal, bom, boms, onSelectBom }: 
         {!proposal.packagingRequired ? (
           <EmptyState
             title="Packaging isn’t needed for this proposal"
-            detail="Turn on Packaging needed to enter each delivered item’s size, weight and packaging standard and request packaging quotes."
+            detail={
+              kept
+                ? `${kept} packaging request${kept === 1 ? " is" : "s are"} kept and will come back if you turn Packaging needed on again.`
+                : "Turn on Packaging needed to enter each delivered item’s size, weight and packaging standard and request packaging quotes."
+            }
           />
         ) : !bom ? (
           <EmptyState
@@ -199,6 +211,27 @@ export function PackagingPanel({ data, act, proposal, bom, boms, onSelectBom }: 
           />
         ) : (
           <>
+            <div className="panel-body packaging-company">
+              <div>
+                <small>Packaging company</small>
+                <strong>{company?.name ?? "Not chosen yet"}</strong>
+                {company && company.eligibility !== "ELIGIBLE" ? (
+                  <Badge tone="amber">Not eligible right now</Badge>
+                ) : null}
+              </div>
+              {manager ? (
+                <button
+                  type="button"
+                  className="button secondary compact"
+                  disabled={busy}
+                  onClick={() => setChoosing(true)}
+                >
+                  {company ? "Change" : "Choose company"}
+                </button>
+              ) : !company ? (
+                <small className="muted">Ask a manager to choose the packaging company.</small>
+              ) : null}
+            </div>
             {boms.length > 1 ? (
               <div className="panel-body">
                 <SlideGroup active={bom.id} className="segmented" role="group" aria-label="BOM">
@@ -224,7 +257,6 @@ export function PackagingPanel({ data, act, proposal, bom, boms, onSelectBom }: 
                     <th className="is-number">Quantity</th>
                     <th>Size and weight</th>
                     <th>Packaging standard</th>
-                    <th>Supplier</th>
                     <th>Status</th>
                     <th className="is-number">Packaging price</th>
                     <th>
@@ -261,7 +293,6 @@ export function PackagingPanel({ data, act, proposal, bom, boms, onSelectBom }: 
                         <td className="packaging-standard">
                           {request?.standard ?? <span className="muted">Not entered</span>}
                         </td>
-                        <td>{request ? supplierName(request.supplierId) : ""}</td>
                         <td>
                           {request ? (
                             <Badge tone={expired ? "amber" : STATUS[request.status].tone}>
@@ -285,6 +316,9 @@ export function PackagingPanel({ data, act, proposal, bom, boms, onSelectBom }: 
                               <br />
                               <small className="muted">
                                 until {formatDate(request.quoteValidThrough)}
+                                {request.supplierId !== company?.id
+                                  ? ` · from ${supplierName(request.supplierId)}`
+                                  : ""}
                               </small>
                             </>
                           ) : (
@@ -296,7 +330,8 @@ export function PackagingPanel({ data, act, proposal, bom, boms, onSelectBom }: 
                             <button
                               type="button"
                               className="button secondary compact"
-                              disabled={!canEdit || busy}
+                              disabled={!canEdit || busy || !company}
+                              title={!company ? "Choose the packaging company first." : undefined}
                               onClick={() => setEditing({ item, request })}
                             >
                               {request ? "Edit" : "Add dimensions"}
@@ -335,24 +370,21 @@ export function PackagingPanel({ data, act, proposal, bom, boms, onSelectBom }: 
                   items quoted.
                 </small>
               </div>
-              <div className="button-row">
-                {supplierIds.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className="button primary compact"
-                    disabled={!canEdit || busy}
-                    onClick={() => void exportFor(id)}
-                  >
-                    Export request for {supplierName(id)}
-                  </button>
-                ))}
-              </div>
+              {company ? (
+                <button
+                  type="button"
+                  className="button primary compact"
+                  disabled={!canEdit || busy || !toSend}
+                  onClick={() => void exportRequests(company.id)}
+                >
+                  Export request for {company.name}
+                </button>
+              ) : null}
             </footer>
             <div className="panel-note">
               Exports are CSV files to send yourself; nothing is emailed. Each request says the
-              packaging standard to quote to. Changing an item’s size, weight, standard or supplier
-              clears a price recorded for the old request.
+              packaging standard to quote to. Changing an item’s size, weight or standard clears a
+              price recorded for the old request.
             </div>
           </>
         )}
@@ -366,6 +398,9 @@ export function PackagingPanel({ data, act, proposal, bom, boms, onSelectBom }: 
           request={editing.request}
           onClose={() => setEditing(null)}
         />
+      ) : null}
+      {choosing ? (
+        <PackagingCompanyDialog data={data} act={act} onClose={() => setChoosing(false)} />
       ) : null}
       {pricing ? (
         <PackagingPriceDialog
@@ -399,7 +434,7 @@ function PackagingDialog({
   const [error, setError] = useState("");
   // The version the form opened with: a save after someone else's edit is refused, not overwritten.
   const [opened] = useState(request?.version);
-  const eligible = data.suppliers.filter((row) => row.eligibility === "ELIGIBLE");
+  const company = data.suppliers.find((row) => row.packagingCompany);
   const inWeek = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
   const inQuarter = new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10);
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -411,7 +446,6 @@ function PackagingDialog({
       await act("savePackagingRequest", {
         ...(request ? { requestId: request.id, expectedVersion: opened } : {}),
         bomItemId: item.id,
-        supplierId: form.supplierId,
         height: form.height.trim(),
         heightUnit: form.heightUnit,
         weight: form.weight.trim(),
@@ -430,7 +464,7 @@ function PackagingDialog({
   return (
     <Dialog
       title={`Packaging for ${item.partNumber}`}
-      description={`${bom.number} · quantity ${Number(item.quantity).toLocaleString("en-US")}. These go to the packaging supplier with the standard to quote to.`}
+      description={`${bom.number} · quantity ${Number(item.quantity).toLocaleString("en-US")}. Sent to ${company?.name ?? "the packaging company"} with the standard to quote to.`}
       onClose={onClose}
       busy={busy}
     >
@@ -442,20 +476,6 @@ function PackagingDialog({
         onClose={onClose}
       >
         <div className="form-grid">
-          <div className="full-span">
-            <Field label="Packaging supplier">
-              <select name="supplierId" defaultValue={request?.supplierId ?? ""} required>
-                <option value="" disabled>
-                  Choose an eligible supplier
-                </option>
-                {eligible.map((row) => (
-                  <option key={row.id} value={row.id}>
-                    {row.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
           <Field label="Height">
             <span className="input-with-unit">
               <input
@@ -549,8 +569,7 @@ function PackagingDialog({
         </div>
         {request?.status === "QUOTED" ? (
           <div className="notice warning">
-            Changing the supplier, size, weight or standard clears the price recorded for this
-            request.
+            Changing the size, weight or standard clears the price recorded for this request.
           </div>
         ) : null}
       </FormShell>
@@ -711,5 +730,71 @@ export function PackagingSwitch({
         </small>
       ) : null}
     </span>
+  );
+}
+
+/** A manager picks the one company packaging is quoted with. */
+function PackagingCompanyDialog({
+  data,
+  act,
+  onClose,
+}: {
+  data: Workspace;
+  act: Act;
+  onClose: () => void;
+}) {
+  const current = data.suppliers.find((row) => row.packagingCompany);
+  // The company the dialog opened with, so a change someone else made meanwhile is a conflict.
+  const [opened] = useState(current?.id ?? null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const eligible = data.suppliers.filter((row) => row.eligibility === "ELIGIBLE");
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const supplierId = String(new FormData(event.currentTarget).get("supplierId") || "");
+    setBusy(true);
+    setError("");
+    try {
+      await act("setPackagingCompany", { supplierId, expectedCurrentId: opened });
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The change could not be saved.");
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog
+      title="Packaging company"
+      description="Every packaging request is quoted with this one company."
+      onClose={onClose}
+      busy={busy}
+    >
+      <FormShell
+        error={error}
+        busy={busy}
+        label="Save company"
+        onSubmit={(event) => void submit(event)}
+        onClose={onClose}
+      >
+        <Field label="Company" hint="Only eligible suppliers can be chosen.">
+          <select name="supplierId" defaultValue={current?.id ?? ""} required>
+            <option value="" disabled>
+              Choose a supplier
+            </option>
+            {eligible.map((row) => (
+              <option key={row.id} value={row.id}>
+                {row.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {current ? (
+          <div className="notice info">
+            Requests not yet priced move to the new company and need exporting again. Recorded
+            prices stay with {current.name}.
+          </div>
+        ) : null}
+      </FormShell>
+    </Dialog>
   );
 }

@@ -488,9 +488,10 @@ async function execute(
       },
       input,
     );
+    // The owner hears about someone else's edit, not their own.
     await notify(
       tx,
-      [proposal.ownerId],
+      [proposal.ownerId === user.id ? null : proposal.ownerId],
       "Proposal details updated",
       `${proposal.number} details or milestones were updated.`,
       proposal.id,
@@ -909,7 +910,6 @@ async function execute(
         requestId: id.optional(),
         expectedVersion: version.optional(),
         bomItemId: id,
-        supplierId: id,
         height: measure(100000, "Enter a height greater than zero, with up to three decimals."),
         heightUnit: z.enum(HEIGHT_UNITS),
         weight: measure(1000000, "Enter a weight greater than zero, with up to three decimals."),
@@ -937,10 +937,13 @@ async function execute(
     ownBom(user, item.bom);
     if (!item.bom.proposal.packagingRequired)
       throw new AppError("Turn on Packaging needed for this proposal first.");
-    const supplier = await tx.supplier.findUnique({ where: { id: input.supplierId } });
-    if (!supplier || supplier.eligibility !== "ELIGIBLE")
-      throw new AppError("Choose an eligible packaging supplier.");
-    const { requestId, expectedVersion, bomItemId, ...fields } = input;
+    // Every request goes to the one packaging company.
+    const company = await tx.supplier.findFirst({ where: { packagingCompany: true } });
+    if (!company) throw new AppError("A manager needs to choose the packaging company first.");
+    if (company.eligibility !== "ELIGIBLE")
+      throw new AppError(`${company.name} isn’t eligible right now. Ask a manager to check it.`);
+    const { requestId, expectedVersion, bomItemId, ...measures } = input;
+    const fields = { ...measures, supplierId: company.id };
     const data = {
       ...fields,
       responseDueDate: asDate(fields.responseDueDate),
@@ -1015,6 +1018,55 @@ async function execute(
         resets && current.status === "QUOTED"
           ? "Saved. The recorded price no longer applies and was cleared."
           : "Packaging request saved.",
+    };
+  }
+  if (action === "setPackagingCompany") {
+    manager(user);
+    const input = z
+      .object({ supplierId: id, expectedCurrentId: id.nullable() })
+      .strict()
+      .parse(payload);
+    const current = await tx.supplier.findFirst({ where: { packagingCompany: true } });
+    if ((current?.id ?? null) !== input.expectedCurrentId) throw conflict();
+    if (current?.id === input.supplierId) return { ok: true, message: "No change." };
+    const next = await tx.supplier.findUnique({ where: { id: input.supplierId } });
+    if (!next) throw new AppError("Supplier not found.", 404);
+    if (next.eligibility !== "ELIGIBLE")
+      throw new AppError("Choose an eligible supplier as the packaging company.");
+    await tx.supplier.updateMany({
+      where: { packagingCompany: true },
+      data: { packagingCompany: false },
+    });
+    await tx.supplier.update({ where: { id: next.id }, data: { packagingCompany: true } });
+    // Requests not yet priced move to the new company and need sending again. Priced ones keep
+    // the price and the company that gave it.
+    const moving = await tx.packagingRequest.findMany({
+      where: { status: { not: "QUOTED" }, supplierId: { not: next.id } },
+      select: { id: true, supplierId: true, status: true },
+    });
+    await tx.packagingRequest.updateMany({
+      where: { id: { in: moving.map((row) => row.id) } },
+      data: {
+        supplierId: next.id,
+        status: "REQUESTED",
+        exportedAt: null,
+        version: { increment: 1 },
+      },
+    });
+    await audit(
+      tx,
+      user,
+      "PACKAGING_COMPANY_SET",
+      "Supplier",
+      next.id,
+      { supplierId: current?.id ?? null, name: current?.name ?? null },
+      { supplierId: next.id, name: next.name, movedRequests: moving.map((row) => row.id) },
+    );
+    return {
+      ok: true,
+      message: moving.length
+        ? `${next.name} is the packaging company. ${moving.length} unpriced request${moving.length === 1 ? "" : "s"} moved to it.`
+        : `${next.name} is the packaging company.`,
     };
   }
   if (action === "recordPackagingQuote") {
@@ -1101,6 +1153,9 @@ async function execute(
       if (isPlaceholder(request.standard))
         throw new AppError(`Add the packaging standard for ${request.bomItem.partNumber}.`);
     }
+    const company = await tx.supplier.findFirst({ where: { packagingCompany: true } });
+    if (!company || requests.some((request) => request.supplierId !== company.id))
+      throw new AppError("The packaging company changed. Reload and export again.", 409);
     const at = new Date();
     await tx.packagingRequest.updateMany({
       where: { id: { in: input.requestIds }, status: "REQUESTED" },

@@ -67,6 +67,7 @@ const supplier = (changes: Partial<Supplier> = {}): Supplier => ({
   email: "supplier@example.invalid",
   commodityCodes: ["ELECTRONIC"],
   eligibility: "ELIGIBLE",
+  packagingCompany: false,
   strategy: "MAINTAIN",
   evidenceNote: "Internal sourcing reference only",
   businessSize: "UNKNOWN",

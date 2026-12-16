@@ -10,6 +10,7 @@ const supplier = (id: string, changes: Partial<Supplier> = {}): Supplier => ({
   email: `${id}@example.invalid`,
   commodityCodes: ["COTS"],
   eligibility: "ELIGIBLE",
+  packagingCompany: false,
   strategy: "MAINTAIN",
   evidenceNote: "Synthetic approval record SYN-1",
   businessSize: "SMALL",

@@ -907,7 +907,6 @@ describe("trusted B&P service workflows", () => {
     const supplierId = await eligibleSupplier("PACK");
     const request = {
       bomItemId: itemId,
-      supplierId,
       height: "12.5",
       heightUnit: "IN",
       weight: "4",
@@ -919,6 +918,17 @@ describe("trusted B&P service workflows", () => {
     await expect(action(context.analyst, "savePackagingRequest", request)).rejects.toThrow(
       /Packaging needed/,
     );
+    // One packaging company, chosen by a manager.
+    const current =
+      (await db.supplier.findFirst({ where: { packagingCompany: true } }))?.id ?? null;
+    await expect(
+      action(context.analyst, "setPackagingCompany", { supplierId, expectedCurrentId: current }),
+    ).rejects.toThrow();
+    await action(context.manager, "setPackagingCompany", {
+      supplierId,
+      expectedCurrentId: current,
+    });
+    expect(await db.supplier.count({ where: { packagingCompany: true } })).toBe(1);
     const version = async () =>
       (await db.proposal.findUniqueOrThrow({ where: { id: proposalId } })).version;
     await action(context.analyst, "updateProposal", {
@@ -929,6 +939,13 @@ describe("trusted B&P service workflows", () => {
     expect(
       (await db.proposal.findUniqueOrThrow({ where: { id: proposalId } })).packagingRequired,
     ).toBe(true);
+    // The proposal can turn packaging off and on again at any point.
+    for (const packagingRequired of [false, true])
+      await action(context.analyst, "updateProposal", {
+        proposalId,
+        expectedVersion: await version(),
+        packagingRequired,
+      });
     // The standard is mandatory, and a placeholder doesn't count.
     for (const standard of ["", "  ", "TBD", "n/a"])
       await expect(
@@ -990,6 +1007,35 @@ describe("trusted B&P service workflows", () => {
     });
     row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
     expect([row.status, row.unitPrice, row.quoteReference]).toEqual(["REQUESTED", null, ""]);
+    expect(row.supplierId).toBe(supplierId);
+    // Turning packaging off keeps the request; turning it back on brings it back.
+    await action(context.analyst, "updateProposal", {
+      proposalId,
+      expectedVersion: await version(),
+      packagingRequired: false,
+    });
+    await expect(
+      action(context.analyst, "exportPackagingRequests", { requestIds: [requestId], sha256 }),
+    ).rejects.toThrow(/no longer needs packaging/);
+    expect(await db.packagingRequest.count({ where: { id: requestId } })).toBe(1);
+    await action(context.analyst, "updateProposal", {
+      proposalId,
+      expectedVersion: await version(),
+      packagingRequired: true,
+    });
+    // A new packaging company takes over requests that aren't priced yet.
+    const other = await eligibleSupplier("PACK2");
+    await action(context.manager, "setPackagingCompany", {
+      supplierId: other,
+      expectedCurrentId: supplierId,
+    });
+    row = await db.packagingRequest.findUniqueOrThrow({ where: { id: requestId } });
+    expect([row.supplierId, row.status]).toEqual([other, "REQUESTED"]);
+    expect(await db.supplier.count({ where: { packagingCompany: true } })).toBe(1);
+    // A form opened before the change is refused.
+    await expect(
+      action(context.manager, "setPackagingCompany", { supplierId, expectedCurrentId: supplierId }),
+    ).rejects.toThrow();
     const actions = (
       await db.auditEntry.findMany({
         where: { entityId: requestId },
@@ -1003,6 +1049,11 @@ describe("trusted B&P service workflows", () => {
       "PACKAGING_REQUEST_UPDATED",
       "PACKAGING_REQUEST_UPDATED",
     ]);
+    if (current)
+      await action(context.manager, "setPackagingCompany", {
+        supplierId: current,
+        expectedCurrentId: other,
+      });
     const loaded = await workspace(context.analyst);
     expect(loaded.packaging.find((entry) => entry.id === requestId)).toMatchObject({
       proposalId,
