@@ -6,8 +6,8 @@
  *   node scripts/cloudflare.mjs preview   build and run the Worker locally on 127.0.0.1:3021
  *   node scripts/cloudflare.mjs deploy    apply migrations, build, and deploy to Cloudflare
  *   node scripts/cloudflare.mjs provision --email … --name … --role MANAGER|ANALYST
- *                                         add a person to the deployment's database (asks for
- *                                         their password without showing it)
+ *                                         add a person to the deployment's team list
+ *   node scripts/cloudflare.mjs demo      fill an empty deployment with made-up demo work
  *
  * Settings come from the environment; `npm run cf:*` also reads a git-ignored .env.cloudflare.
  * wrangler.jsonc is generated and git-ignored, because it names this deployment.
@@ -15,7 +15,7 @@
  *   APP_URL                    the address people open (https://…); required for deploy
  *   CLOUDFLARE_HYPERDRIVE_ID   the Hyperdrive configuration's id; required for deploy
  *   MIGRATION_DATABASE_URL     the database's direct (not pooled) connection string; required
- *                              for deploy and provision. Used only on this computer.
+ *                              for deploy, provision and demo. Used only on this computer.
  *   CLOUDFLARE_WORKER_NAME     optional; default proposal-workbench
  *   SESSION_TTL_HOURS          optional; default 8
  *   IDENTITY_MODE              optional; "choose" (default) or "header" (single sign-on)
@@ -162,6 +162,10 @@ if (command === "config") {
   run("node", ["--import", "tsx", "scripts/provision-user.ts", ...process.argv.slice(3)], {
     DATABASE_URL: required("MIGRATION_DATABASE_URL"),
   });
+} else if (command === "demo") {
+  run("node", ["--import", "tsx", "scripts/demo-data.ts"], {
+    DATABASE_URL: required("MIGRATION_DATABASE_URL"),
+  });
 } else {
-  fail("use one of: config, preview, deploy, provision.");
+  fail("use one of: config, preview, deploy, provision, demo.");
 }
