@@ -437,10 +437,6 @@ export function Workbench() {
           {view === "inbox" ? <InboxPage {...props} /> : null}
           {view === "team" && manager ? <TeamPage {...props} /> : null}
           {view === "people" && manager ? <PeoplePage {...props} /> : null}
-          <footer className="workspace-footer">
-            <span>Proposal Workbench</span>
-            <span>Clear ownership. Shared sourcing. Traceable decisions.</span>
-          </footer>
         </main>
       )}
       {dialog ? (

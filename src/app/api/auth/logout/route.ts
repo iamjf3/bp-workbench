@@ -1,12 +1,4 @@
-import { logout } from "@/server/auth";
-import { errorResponse, response, sameOrigin } from "@/server/http";
+import { api } from "@/server/api";
 export const runtime = "nodejs";
-export async function POST(request: Request) {
-  try {
-    sameOrigin(request);
-    await logout();
-    return response({ ok: true, message: "Choose who you are." });
-  } catch (error) {
-    return errorResponse(error);
-  }
-}
+export const dynamic = "force-dynamic";
+export const POST = api.logout;

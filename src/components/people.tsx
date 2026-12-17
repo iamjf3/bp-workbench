@@ -44,9 +44,7 @@ export function PeoplePage({ data, act }: PageProps) {
   return (
     <div className="page-stack">
       <PageHeading
-        eyebrow="MANAGE"
         title="People & roles"
-        detail="Who is on the team, their team role (which decides the view they get) and their access. Today every team role uses the B&P view."
         actions={
           <button
             className="button primary"

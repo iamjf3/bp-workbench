@@ -9,24 +9,10 @@ import { SmallBusinessPlanPanel } from "./small-business-plan";
 import { AuditExportPanel } from "./audit-export";
 import { PackagingPanel, PackagingSwitch } from "./packaging";
 
-export function PageHeading({
-  eyebrow,
-  title,
-  detail,
-  actions,
-}: {
-  eyebrow?: string;
-  title: string;
-  detail?: string;
-  actions?: ReactNode;
-}) {
+export function PageHeading({ title, actions }: { title: string; actions?: ReactNode }) {
   return (
     <div className="page-heading">
-      <div>
-        {eyebrow ? <span className="eyebrow">{eyebrow}</span> : null}
-        <h1>{title}</h1>
-        {detail ? <p>{detail}</p> : null}
-      </div>
+      <h1>{title}</h1>
       {actions ? <div className="button-row">{actions}</div> : null}
     </div>
   );
@@ -165,9 +151,7 @@ export function Dashboard(props: PageProps) {
   return (
     <div className="page-stack">
       <PageHeading
-        eyebrow="YOUR DAY, IN FOCUS"
         title={`Good to see you, ${data.user.name.split(" ")[0]}.`}
-        detail="Clear priorities. One shared source of sourcing evidence."
         actions={
           <button
             className="button primary"
@@ -213,7 +197,6 @@ export function Dashboard(props: PageProps) {
         <section className="panel">
           <header className="panel-header">
             <div>
-              <span className="section-kicker">NEXT UP</span>
               <h2>Proposal priorities</h2>
             </div>
             <Badge>{priority.length} active</Badge>
@@ -246,7 +229,6 @@ export function Dashboard(props: PageProps) {
           ) : (
             <EmptyState
               title="A clean start"
-              detail="Create your first proposal, add its BOM options and bring the team into the same workflow."
               action={
                 <button
                   className="button primary"
@@ -260,37 +242,6 @@ export function Dashboard(props: PageProps) {
           )}
         </section>
         <div className="page-stack">
-          <section className="workflow-card">
-            <span className="section-kicker">A SIMPLE PATH TO COMPLETION</span>
-            <h2>
-              Build it. Source it.
-              <br />
-              Review it together.
-            </h2>
-            <ol>
-              <li>
-                <span>01</span>
-                <div>
-                  <strong>Capture the requirement</strong>
-                  <p>Contract, proposal, BOM and part quantities.</p>
-                </div>
-              </li>
-              <li>
-                <span>02</span>
-                <div>
-                  <strong>Coordinate the quoting</strong>
-                  <p>Reuse evidence and combine compatible requests.</p>
-                </div>
-              </li>
-              <li>
-                <span>03</span>
-                <div>
-                  <strong>Review independently</strong>
-                  <p>Keep the selected basis and decisions traceable.</p>
-                </div>
-              </li>
-            </ol>
-          </section>
           <section className="panel">
             <header className="panel-header">
               <h2>Team activity</h2>
@@ -307,11 +258,7 @@ export function Dashboard(props: PageProps) {
                   </div>
                 </div>
               ))}
-              {!data.audit.length ? (
-                <p className="muted">
-                  Saved work and review activity will appear here. No sample history is included.
-                </p>
-              ) : null}
+              {!data.audit.length ? <p className="muted">No activity yet.</p> : null}
             </div>
           </section>
         </div>
@@ -377,7 +324,6 @@ export function ProposalList(props: PageProps) {
   return (
     <div className="page-stack">
       <PageHeading
-        eyebrow="ORGANIZE THE WORK"
         title="Proposals & BOMs"
         actions={
           <>
@@ -666,7 +612,6 @@ export function ProposalWorkspace(
         <span>{proposal.number}</span>
       </div>
       <PageHeading
-        eyebrow={proposal.number}
         title={proposalName(proposal)}
         actions={
           <>
@@ -768,12 +713,12 @@ export function ProposalWorkspace(
         aria-label="Proposal pages"
       >
         {[
-          ["work", "BOM workspace"],
-          ["details", "Proposal details"],
+          ["work", "BOMs"],
+          ["details", "Details"],
           ["sbplan", "Small business plan"],
           ["packaging", "Packaging"],
-          ["evidence", "Quotes & pricing history"],
-          ["reviews", "Review history"],
+          ["evidence", "Pricing"],
+          ["reviews", "Reviews"],
           ["audit", "Audit & export"],
         ].map(([id, title]) => (
           <button
@@ -794,7 +739,6 @@ export function ProposalWorkspace(
           <>
             {boms.length > 1 ? (
               <div className="bom-selector">
-                <span className="section-kicker">PLAN FOR BOM / CONFIGURATION</span>
                 <div className="bom-options">
                   {boms.map((row) => (
                     <button
@@ -826,10 +770,7 @@ export function ProposalWorkspace(
           </>
         ) : (
           <section className="panel" id="page-sbplan" role="tabpanel" aria-labelledby="tab-sbplan">
-            <EmptyState
-              title="Add a BOM first"
-              detail="The small business plan is worked out from the suppliers selected on a BOM."
-            />
+            <EmptyState title="Add a BOM first" />
           </section>
         )
       ) : null}
@@ -878,10 +819,6 @@ export function ProposalWorkspace(
               <dd className="preserve-lines">{proposal.notes || "No additional notes."}</dd>
             </div>
           </dl>
-          <div className="panel-note">
-            BOM options are separate pricing scenarios. Their quantities and costs are not combined
-            into a purchase commitment.
-          </div>
         </section>
       ) : null}
       {page === "work" ? (
@@ -889,7 +826,6 @@ export function ProposalWorkspace(
           {boms.length ? (
             <>
               <div className="bom-selector">
-                <span className="section-kicker">SELECT BOM / CONFIGURATION</span>
                 <div className="bom-options">
                   {boms.map((row) => (
                     <button
@@ -916,7 +852,6 @@ export function ProposalWorkspace(
                   <section className="panel bom-work-panel">
                     <header className="panel-header">
                       <div>
-                        <span className="section-kicker">WORKING BILL OF MATERIALS</span>
                         <h2>{bom.name}</h2>
                       </div>
                       <div className="button-row">
@@ -985,7 +920,7 @@ export function ProposalWorkspace(
                     {!canEdit ? (
                       <div className="panel-note">
                         {bom.assigneeId
-                          ? "This BOM belongs to a teammate. You can view evidence and provide independent review; ask your manager to transfer ownership if needed."
+                          ? "This BOM belongs to a teammate."
                           : "Claim this BOM to add items and select sources."}
                       </div>
                     ) : null}
@@ -994,7 +929,7 @@ export function ProposalWorkspace(
                     ) : (
                       <EmptyState
                         title="Build this BOM"
-                        detail="Add the top-level Make assembly and its Make or Buy subcomponents. Enter each line’s total required quantity for this configuration."
+                        detail="Add the top-level assembly and its parts."
                         action={
                           <button
                             type="button"
@@ -1115,7 +1050,6 @@ export function ProposalWorkspace(
             <section className="panel">
               <EmptyState
                 title="Add the first BOM option"
-                detail="Give each top-level quantity or configuration its own BOM. Your team can then claim and price them independently."
                 action={
                   <button
                     type="button"
@@ -1148,7 +1082,7 @@ export function ProposalWorkspace(
       {page === "reviews" ? (
         <section id="page-reviews" role="tabpanel" aria-labelledby="tab-reviews" className="panel">
           <header className="panel-header">
-            <h2>Version-bound review history</h2>
+            <h2>Review history</h2>
           </header>
           {reviews.length ? (
             <div className="activity-list">
@@ -1184,7 +1118,7 @@ export function ProposalWorkspace(
           ) : (
             <EmptyState
               title="No review history yet"
-              detail="Once this BOM is fully sourced, request an independent review. Later edits invalidate approval so the team always reviews the current basis."
+              detail="Request a review once this BOM is fully sourced."
               icon="shield"
             />
           )}
@@ -1389,9 +1323,7 @@ export function RfqPage(props: PageProps) {
   return (
     <div className="page-stack">
       <PageHeading
-        eyebrow="COORDINATE THE QUOTING"
         title="RFQ by parts"
-        detail="See demand across proposals before preparing another supplier request."
         actions={
           <button
             className="button teal"
@@ -1404,16 +1336,6 @@ export function RfqPage(props: PageProps) {
           </button>
         }
       />
-      <div className="info-band">
-        <Icon name="send" size={22} />
-        <div>
-          <strong>One part. Multiple proposals. One coordinated effort.</strong>
-          <p>
-            Keep each proposal’s quantity as its own scenario. RFQ packages are prepared and
-            exported here—not emailed or sent to suppliers automatically.
-          </p>
-        </div>
-      </div>
       <div className="filter-bar">
         <SlideGroup active={tab} className="segmented">
           <button
@@ -1525,11 +1447,7 @@ export function RfqPage(props: PageProps) {
           ))
         ) : (
           <section className="panel">
-            <EmptyState
-              title="No matching demand"
-              detail="Buy components on active BOMs appear here automatically, including parts that already have pricing evidence."
-              icon="send"
-            />
+            <EmptyState title="No matching demand" icon="send" />
           </section>
         )
       ) : (
@@ -1539,11 +1457,7 @@ export function RfqPage(props: PageProps) {
           ))}
           {!data.rfqs.length ? (
             <section className="panel">
-              <EmptyState
-                title="No RFQ packages prepared"
-                detail="Review shared demand, choose the proposal lines and supplier audience, then prepare an exportable RFQ package."
-                icon="send"
-              />
+              <EmptyState title="No RFQ packages prepared" icon="send" />
             </section>
           ) : null}
         </div>
@@ -1644,9 +1558,6 @@ function RfqCard({ data, act, rfq }: PageProps & { rfq: Rfq }) {
           </div>
         </div>
       ) : null}
-      <div className="panel-note">
-        Export is a preparation record, not proof of supplier delivery or a purchase commitment.
-      </div>
     </section>
   );
 }
@@ -1669,9 +1580,7 @@ export function QuotesPage(props: PageProps) {
   return (
     <div className="page-stack">
       <PageHeading
-        eyebrow="REUSE THE EVIDENCE"
         title="Quotes & agreements"
-        detail="Current quotes, long-term agreements and historical bases remain visibly distinct."
         actions={
           <button
             className="button teal"
@@ -1802,7 +1711,6 @@ function QuoteTable({
       ) : (
         <EmptyState
           title="No pricing evidence yet"
-          detail="Record the supplier’s commercial terms and a controlled document or email reference. Attachments and automatic extraction are not enabled in this release."
           icon="quote"
           action={
             <button type="button" className="button teal" onClick={() => open({ type: "quote" })}>
@@ -1827,9 +1735,7 @@ export function SuppliersPage(props: PageProps) {
   return (
     <div className="page-stack">
       <PageHeading
-        eyebrow="A CLEAR SOURCING AUDIENCE"
         title="Suppliers"
-        detail="Local eligibility records support RFQ preparation; they are not an enterprise approval certification."
         actions={
           <button
             className="button primary"
@@ -1935,7 +1841,6 @@ export function SuppliersPage(props: PageProps) {
         ) : (
           <EmptyState
             title="Build your supplier directory"
-            detail="Add supplier contacts and commodity codes. A manager must verify local eligibility before the supplier can be selected for RFQ preparation."
             icon="supplier"
             action={
               <button
@@ -1964,11 +1869,7 @@ export function InboxPage({ data, act, openProposal }: PageProps) {
   );
   return (
     <div className="page-stack">
-      <PageHeading
-        eyebrow="KEEP THE TEAM CONNECTED"
-        title="Inbox"
-        detail="Assignments and review decisions, linked to the work they affect."
-      />
+      <PageHeading title="Inbox" />
       <div className="filter-bar">
         <SlideGroup active={unreadOnly} className="segmented">
           <button
@@ -2015,11 +1916,7 @@ export function InboxPage({ data, act, openProposal }: PageProps) {
               </button>
             ))
           ) : (
-            <EmptyState
-              title="All clear"
-              detail="New assignments and review updates will appear here."
-              icon="inbox"
-            />
+            <EmptyState title="All clear" icon="inbox" />
           )}
         </div>
         <div className="inbox-reading">
@@ -2054,11 +1951,7 @@ export function InboxPage({ data, act, openProposal }: PageProps) {
               </div>
             </>
           ) : (
-            <EmptyState
-              title="Choose a message"
-              detail="Read the details here, then go straight to the relevant proposal or BOM."
-              icon="inbox"
-            />
+            <EmptyState title="Choose a message" icon="inbox" />
           )}
         </div>
       </section>
@@ -2084,11 +1977,7 @@ export function TeamPage({ data, openProposal }: PageProps) {
   );
   return (
     <div className="page-stack">
-      <PageHeading
-        eyebrow="MANAGER OVERVIEW"
-        title="Team workload & completion"
-        detail="Live records only. No illustrated history, estimated savings or invented performance scores."
-      />
+      <PageHeading title="Team workload & completion" />
       <div className="filter-bar">
         <label className="inline-field">
           Team member
@@ -2180,11 +2069,6 @@ export function TeamPage({ data, openProposal }: PageProps) {
             </tbody>
           </table>
         </div>
-        <div className="panel-note">
-          Completion counts are based on current recorded status and ownership, not a monthly
-          performance history. Deadline overrides and historical metrics require an explicitly
-          versioned reporting model before use for employee evaluation.
-        </div>
       </section>
       <section className="panel">
         <header className="panel-header">
@@ -2214,11 +2098,7 @@ export function TeamPage({ data, openProposal }: PageProps) {
               ))}
           </div>
         ) : (
-          <EmptyState
-            title="No active work in this view"
-            detail="Assigned BOMs will appear here as the team creates and claims proposals."
-            icon="team"
-          />
+          <EmptyState title="No active work in this view" icon="team" />
         )}
       </section>
     </div>

@@ -9,6 +9,7 @@ prisma/migrations
 .env
 src/tracker/app
 src/tracker/tracker.css
-.open-next
+.cloudflare-build
 .wrangler
 wrangler.jsonc
+out

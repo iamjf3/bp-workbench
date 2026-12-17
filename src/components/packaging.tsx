@@ -200,7 +200,6 @@ export function PackagingPanel({ data, act, proposal }: Props) {
       <section className="panel">
         <header className="panel-header">
           <div>
-            <span className="section-kicker">PACKAGING</span>
             <h2>Packaging for the whole proposal</h2>
           </div>
           <Switch
@@ -239,10 +238,7 @@ export function PackagingPanel({ data, act, proposal }: Props) {
             }
           />
         ) : !lines.length ? (
-          <EmptyState
-            title="No delivered parts yet"
-            detail="Packaging is requested for the top-level parts of this proposal’s BOMs."
-          />
+          <EmptyState title="No delivered parts yet" />
         ) : (
           <>
             <div className="panel-body packaging-company">
@@ -489,11 +485,8 @@ export function PackagingPanel({ data, act, proposal }: Props) {
               ) : null}
             </footer>
             <div className="panel-note">
-              One export covers every part and every BOM quantity on this proposal; untick parts to
-              resend only some. Exports are CSV files to send yourself; nothing is emailed. If the
-              packaging company can’t quote from the part number, mark it, log each step you take to
-              get dimensions, then enter them and send again. Changing the size, weight, what you
-              can give or the standard clears a price recorded for the old request.
+              Exports are CSV files you send yourself. Changing the size, weight or standard clears
+              the recorded price.
             </div>
           </>
         )}
@@ -706,10 +699,7 @@ function PackagingDialog({
             </div>
           )}
           <div className="full-span">
-            <Field
-              label="Packaging standard to quote to"
-              hint="Required. Name a specification, or say how to quote, such as the highest standard."
-            >
+            <Field label="Packaging standard to quote to" hint="A specification, or how to quote.">
               <textarea
                 name="standard"
                 rows={2}

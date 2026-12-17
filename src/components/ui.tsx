@@ -186,7 +186,7 @@ export function EmptyState({
   icon = "layers",
 }: {
   title: string;
-  detail: string;
+  detail?: string;
   action?: ReactNode;
   icon?: string;
 }) {
@@ -196,7 +196,7 @@ export function EmptyState({
         <Icon name={icon} size={26} />
       </span>
       <h3>{title}</h3>
-      <p>{detail}</p>
+      {detail ? <p>{detail}</p> : null}
       {action}
     </div>
   );

@@ -23,7 +23,7 @@
     "coverage",
     "playwright-report",
     "test-results",
-    ".open-next",
+    ".cloudflare-build",
     ".wrangler"
   ]
 }

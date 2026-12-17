@@ -11,6 +11,11 @@ The proposal tracker is part of the workbench, and both use one record per propo
   fill in the card's counts and part number, and completing or reopening work updates both.
 - Contracts can be created while entering a proposal. Agreement prices create or extend an LTA.
 - Every page has its own address, so reloading and the back button keep your place.
+- Hosting on Cloudflare's free plan: pages are static files and a small Worker answers the API,
+  so requests stay near the free plan's processor-time limit (the earlier build failed with
+  error 1102).
+- Shorter text throughout: page subtitles, slogans, step lists and long notes were removed or
+  cut to one line, the sign-in screen is a single team list, and proposal tabs have short names.
 - Live updates between open browsers, with edits to different fields combined. Every page, not
   only the tracker, picks up other people's saves within about 15 seconds without Refresh. Pages
   stop checking while hidden or after five minutes without use, which keeps a free database
@@ -106,12 +111,9 @@ Local macOS environment with PostgreSQL 16.13 and made-up records only:
 - Pages were inspected at 1440, 1024, 768 and 375 pixels wide, an analytics PDF was
   exported, and CSV and Excel files were imported.
 
-`npm audit` reports 14 advisories (1 critical, 3 high, 10 moderate). The critical and high
-ones were already in 0.1.0; the added moderate ones come through OpenNext's build-time minifier
-(terser), which runs on the building computer, not in the Worker. The CI audit step
-fails until the high and critical ones are resolved. Not
-checked: other browsers, load with large teams, an independent security test, and a real
-Cloudflare and Neon deployment.
+`npm audit` reports 12 advisories (2 critical, 3 high, 7 moderate); review the current report
+before release. The CI audit step fails until the high and critical ones are resolved. Not
+checked: other browsers, load with large teams and an independent security test.
 
 # 0.1.0 — October 27, 2026
 

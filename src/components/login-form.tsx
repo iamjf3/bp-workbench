@@ -76,46 +76,17 @@ export function LoginForm() {
         <Link className="brand" href="/login" prefetch={false}>
           <BrandLockup />
         </Link>
-        <div className="login-message">
-          <span className="eyebrow">ONE TEAM. SHARED VISIBILITY.</span>
-          <h1>
-            Less chasing.
-            <br />
-            More progress.
-          </h1>
-          <p>
-            Bring proposal requirements, sourcing evidence and review decisions into one clear
-            workspace.
-          </p>
-          <div className="login-principles">
-            <span>
-              <Icon name="layers" /> Connected proposals &amp; BOMs
-            </span>
-            <span>
-              <Icon name="send" /> Coordinated quoting effort
-            </span>
-            <span>
-              <Icon name="shield" /> Independent, traceable review
-            </span>
-          </div>
-        </div>
-        <small>A self-hosted, open-source Bids &amp; Proposals workspace.</small>
       </section>
       <section className="login-panel">
         <div className="login-form">
-          <span className="login-tag">BIDS &amp; PROPOSALS</span>
           {loaded.state === "ready" && loaded.mode === "header" ? (
             <>
               <h2>You&apos;re not on the team list yet</h2>
-              <p>
-                Your organization&apos;s sign-in worked, but no one on the team list has your email.
-                Ask a workbench manager to add you on the People page.
-              </p>
+              <p>Ask a workbench manager to add your email.</p>
             </>
           ) : (
             <>
               <h2>Who&apos;s working?</h2>
-              <p>Choose yourself to open the workbench.</p>
               {loaded.state === "loading" ? <p role="status">Loading the team…</p> : null}
               {loaded.state === "error" ? (
                 <div className="notice error" role="alert">
@@ -171,11 +142,7 @@ export function LoginForm() {
               ) : null}
               <div className="login-help">
                 <Icon name="shield" size={18} />
-                <span>
-                  There is no password in this version, so anyone who can open it can choose any
-                  name. Your organization&apos;s single sign-on replaces this screen when it&apos;s
-                  installed.
-                </span>
+                <span>No password in this version: anyone with the link can pick any name.</span>
               </div>
             </>
           )}

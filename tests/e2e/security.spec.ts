@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { PrismaClient } from "@prisma/client";
+import { createPrisma } from "../../src/server/db";
 import { requireTestDatabaseUrl } from "../../test-database.config";
 
 const databaseUrl = requireTestDatabaseUrl();
-const db = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
+const db = createPrisma(databaseUrl);
 const prefix = `security-e2e-${randomUUID()}`;
 const origin = "http://127.0.0.1:3021";
 const emails = {
@@ -106,7 +106,7 @@ test("missing and cross-site origins cannot choose a person or mutate", async ({
 test("choosing yourself from the team list opens the workspace", async ({ page }) => {
   await page.goto("/login");
   await expect(page.getByRole("heading", { name: "Who's working?" })).toBeVisible();
-  await expect(page.getByText(/no password in this version/)).toBeVisible();
+  await expect(page.getByText(/No password in this version/)).toBeVisible();
   await page.getByRole("button", { name: new RegExp(`${prefix} ui`) }).click();
   await expect(page.getByRole("heading", { name: /Good to see you/ })).toBeVisible({
     timeout: 30_000,

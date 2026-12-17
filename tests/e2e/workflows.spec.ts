@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+import { createPrisma } from "../../src/server/db";
 import { expect, test, type Page } from "@playwright/test";
 import { requireTestDatabaseUrl } from "../../test-database.config";
 
-const db = new PrismaClient({ datasourceUrl: requireTestDatabaseUrl() });
+const db = createPrisma(requireTestDatabaseUrl());
 const tag = `UI-${randomUUID().slice(0, 8).toUpperCase()}`;
 const analystEmail = `${tag.toLowerCase()}-analyst@example.invalid`;
 const managerEmail = `${tag.toLowerCase()}-manager@example.invalid`;

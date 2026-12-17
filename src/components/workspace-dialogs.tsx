@@ -223,7 +223,7 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
         }}
       >
         <div className="form-section">
-          <span className="section-kicker">01 / PROPOSAL REQUIREMENT</span>
+          <span className="section-kicker">PROPOSAL REQUIREMENT</span>
           <div className="form-grid">
             <Field label="Proposal number">
               <input
@@ -315,7 +315,7 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
                 checked={packagingRequired}
                 onChange={setPackagingRequired}
                 label="Packaging needed"
-                hint="Turn on to request packaging quotes with each delivered item’s size, weight and packaging standard."
+                hint="Request packaging quotes for this proposal."
               />
             </div>
             <Field label="Kickoff" optional>
@@ -336,7 +336,7 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
           </div>
         </div>
         <div className="form-section optional-section">
-          <span className="section-kicker">02 / SUPPORTING CONTEXT</span>
+          <span className="section-kicker">SUPPORTING CONTEXT</span>
           <Field
             label="Part number"
             optional
@@ -392,11 +392,6 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
               placeholder="Customer context, constraints or internal references"
             />
           </Field>
-        </div>
-        <div className="notice info">
-          {data.user.role === "ANALYST"
-            ? "Your new proposal is assigned to you. Add BOM configurations next; they inherit your ownership."
-            : "New proposals enter the unassigned team queue. Assign or claim the proposal to establish ownership before your team begins work."}
         </div>
       </FormShell>
     </Dialog>
@@ -463,10 +458,6 @@ function BomDialog({ data, dialog, act, onClose }: Props) {
             </Field>
           </div>
         </div>
-        <div className="notice info">
-          Each line item will use its total required quantity for this configuration. Parent
-          quantities are not multiplied again.
-        </div>
       </FormShell>
     </Dialog>
   );
@@ -518,7 +509,7 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
         }}
       >
         <div className="form-section">
-          <span className="section-kicker">01 / PART &amp; DEMAND</span>
+          <span className="section-kicker">PART &amp; DEMAND</span>
           <div className="form-grid three-col">
             <Field label="Part number">
               <input
@@ -592,7 +583,7 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
           </div>
         </div>
         <div className="form-section optional-section">
-          <span className="section-kicker">02 / MANUFACTURER &amp; REQUIREMENTS</span>
+          <span className="section-kicker">MANUFACTURER &amp; REQUIREMENTS</span>
           <div className="form-grid">
             <Field label="Original manufacturer" optional>
               <input name="manufacturer" defaultValue={item?.manufacturer} maxLength={200} />
@@ -605,11 +596,7 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
               />
             </Field>
             <div className="full-span">
-              <Field
-                label="Applicable quality clauses"
-                optional
-                hint="One clause or controlled requirement reference per line. Exact content is matched before quote reuse."
-              >
+              <Field label="Applicable quality clauses" optional hint="One per line.">
                 <textarea
                   name="qualityClauses"
                   defaultValue={item?.qualityClauses.join("\n")}
@@ -693,10 +680,6 @@ function AssignDialog({ data, dialog, act, onClose }: Props) {
             placeholder="Coverage, workload balancing or a planned handover"
           />
         </Field>
-        <div className="notice info">
-          The new owner receives an inbox notification. Transferring a proposal preserves BOMs
-          already assigned to other teammates.
-        </div>
       </FormShell>
     </Dialog>
   );
@@ -775,7 +758,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
         }}
       >
         <div className="form-section">
-          <span className="section-kicker">01 / IDENTITY &amp; COMMERCIAL TERMS</span>
+          <span className="section-kicker">IDENTITY &amp; COMMERCIAL TERMS</span>
           <div className="form-grid three-col">
             <Field label="Supplier">
               <select
@@ -895,10 +878,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
               </Field>
             )}
             <div className="full-span">
-              <Field
-                label="Controlled evidence reference"
-                hint="Record a document ID or approved internal location. No file bytes are uploaded."
-              >
+              <Field label="Controlled evidence reference" hint="Document ID or where it's filed.">
                 <input
                   name="evidenceReference"
                   key={agreement?.id}
@@ -958,7 +938,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
         </div>
         <div className="form-section">
           <div className="section-heading">
-            <span className="section-kicker">02 / QUANTITY PRICE RANGES</span>
+            <span className="section-kicker">QUANTITY PRICE RANGES</span>
             <button
               type="button"
               className="button secondary compact"
@@ -1027,7 +1007,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
           </p>
         </div>
         <div className="form-section optional-section">
-          <span className="section-kicker">03 / ADDITIONAL CHARGES &amp; REQUIREMENTS</span>
+          <span className="section-kicker">ADDITIONAL CHARGES &amp; REQUIREMENTS</span>
           <div className="form-grid three-col">
             {[
               ["nre", "NRE charge"],
@@ -1044,7 +1024,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
           <Field
             label="Quality requirements captured on this evidence"
             optional
-            hint="Copy the applicable requirement references exactly. Empty does not match a part with required clauses."
+            hint="One per line, exactly as on the part."
           >
             <textarea
               name="qualityClauses"
@@ -1248,14 +1228,8 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
             ))}
           </SlideGroup>
         </div>
-        <div className="notice info">
-          Totals use this line’s required quantity, supplier MOQ and every additional charge.
-          Different currencies are shown separately and are never converted automatically.
-        </div>
-        <Field
-          label="Selection rationale"
-          hint="Required for every selection. Explain the basis, tradeoff or urgency (at least 5 characters)."
-        >
+        <div className="notice info">Currencies are never converted.</div>
+        <Field label="Selection rationale" hint="Why this source.">
           <textarea
             rows={2}
             maxLength={2000}
@@ -1305,7 +1279,7 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
             <Field
               label="Comparison and conclusion"
               optional
-              hint="What the price was compared with, and the result. For example: lowest of 3 quotes, 4% below the 2025 PO price."
+              hint="For example: lowest of 3 quotes."
             >
               <textarea
                 rows={2}
@@ -1319,7 +1293,7 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
             <div className="full-span">
               <Field
                 label="Justification reference"
-                hint="Required for a sole, single or directed source: where the signed justification, its market research and approval are filed."
+                hint="Required for a sole or directed source: where the justification is filed."
               >
                 <input
                   value={justification}
@@ -1435,11 +1409,7 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
             </div>
           </>
         ) : (
-          <EmptyState
-            title="No matching pricing evidence"
-            detail="Record the commercial terms from a supplier quote or prepare an RFQ. Existing quotes at another revision remain visible under All evidence."
-            icon="quote"
-          />
+          <EmptyState title="No matching pricing evidence" icon="quote" />
         )}
         {!canEdit ? (
           <div className="notice warning">
@@ -1541,10 +1511,7 @@ function RfqDialog({ data, dialog, act, onClose }: Props) {
           });
         }}
       >
-        <div className="notice info">
-          <strong>Prepared here. Delivered through your approved process.</strong> This action saves
-          an RFQ package. No email, supplier notification or purchase order is sent.
-        </div>
+        <div className="notice info">This saves an RFQ package. Nothing is emailed.</div>
         {related.length ? (
           <div className="notice warning">
             <strong>
@@ -1557,14 +1524,12 @@ function RfqDialog({ data, dialog, act, onClose }: Props) {
         {existing.length ? (
           <div className="notice info">
             Existing packages:{" "}
-            {existing.map((rfq) => `${rfq.number} (${label(rfq.status)})`).join(", ")}. Compatible
-            packages can be reused. Adding demand to an exported package creates a revised draft
-            that must be exported again.
+            {existing.map((rfq) => `${rfq.number} (${label(rfq.status)})`).join(", ")}.
           </div>
         ) : null}
         <div className="form-section">
           <div className="section-heading">
-            <span className="section-kicker">01 / DEMAND &amp; SUPPLIER AUDIENCE</span>
+            <span className="section-kicker">DEMAND &amp; SUPPLIER AUDIENCE</span>
             <div className="button-row">
               <button
                 type="button"
@@ -1641,10 +1606,7 @@ function RfqDialog({ data, dialog, act, onClose }: Props) {
                   {checked ? (
                     <div className="rfq-demand-details">
                       <div className="form-grid">
-                        <Field
-                          label="Quantity scenarios"
-                          hint="Separate whole-unit quantities with commas. Required demand stays included."
-                        >
+                        <Field label="Quantity scenarios" hint="Separate with commas.">
                           <input
                             aria-label={`Quantities for ${bom.number} ${item.partNumber}`}
                             value={quantities[item.id] || ""}
@@ -1720,7 +1682,7 @@ function RfqDialog({ data, dialog, act, onClose }: Props) {
           )}
         </div>
         <div className="form-section">
-          <span className="section-kicker">02 / RESPONSE &amp; VALIDITY</span>
+          <span className="section-kicker">RESPONSE &amp; VALIDITY</span>
           <div className="form-grid">
             <Field label="Supplier response due">
               <input
@@ -1902,11 +1864,7 @@ function SupplierDialog({ data, dialog, act, onClose }: Props) {
             </>
           )}
           <div className="full-span">
-            <Field
-              label="Commodity codes"
-              optional
-              hint="Separate codes with commas. Used to recommend eligible suppliers for matching parts."
-            >
+            <Field label="Commodity codes" optional hint="Separate with commas.">
               <input
                 name="commodityCodes"
                 defaultValue={supplier?.commodityCodes.join(", ")}
@@ -2008,11 +1966,7 @@ function SupplierDialog({ data, dialog, act, onClose }: Props) {
                 />
               </Field>
               <div className="full-span">
-                <Field
-                  label="Where the status comes from"
-                  optional
-                  hint="For example: SAM.gov representation, printout filed in the supplier folder."
-                >
+                <Field label="Where the status comes from" optional hint="For example: SAM.gov.">
                   <input
                     name="statusSource"
                     defaultValue={supplier?.statusSource}
@@ -2038,8 +1992,7 @@ function SupplierDialog({ data, dialog, act, onClose }: Props) {
         </div>
         {!supplier ? (
           <div className="notice info">
-            New suppliers are not eligible until a B&P manager records and verifies the local
-            eligibility decision.
+            New suppliers need a manager&apos;s eligibility check before RFQs.
           </div>
         ) : (
           <div className="notice warning">

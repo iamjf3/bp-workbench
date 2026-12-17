@@ -41,8 +41,8 @@ correct HTTPS boundary, considering the organization's subdomain policy.
 
 ## Hosting on Cloudflare Workers with a Neon database
 
-One way to put the workbench online for a team: the app runs on Cloudflare Workers (built with
-OpenNext), and its PostgreSQL database is on Neon, reached through Cloudflare Hyperdrive, a
+One way to put the workbench online for a team: the pages are static files served by Cloudflare
+Workers, a small Worker answers `/api/*`, and the PostgreSQL database is on Neon, reached through Cloudflare Hyperdrive, a
 connection pool. It keeps every rule in this guide: real PostgreSQL transactions, server-side
 sign-in and roles, and no credentials or deployment identifiers in the repository. Following
 these steps is not company security approval; the gates above still apply before real records.
@@ -59,7 +59,8 @@ these steps is not company security approval; the gates above still apply before
    you route a custom domain to the Worker.
 4. **Sign in to Cloudflare** on this computer with `npx wrangler login`.
 5. **Deploy** with `npm run cf:deploy`. It writes the git-ignored `wrangler.jsonc`, applies
-   pending migrations to Neon, builds the Worker and uploads it. Run it again for each release.
+   pending migrations to Neon, exports the pages to `out/`, bundles the API Worker and uploads
+   both. Run it from a shell that hasn't loaded the local `.env`. Run it again for each release.
 6. **Add the first manager** with `npm run cf:provision -- --email … --name … --role MANAGER`.
    Add everyone else on the People & roles page. With the default `IDENTITY_MODE=choose`,
    anyone with the address can pick any name: keep only sample data there, or put Cloudflare
@@ -67,11 +68,17 @@ these steps is not company security approval; the gates above still apply before
 
 How it fits together:
 
-- `src/server/db.ts` uses one shared Prisma client on a Node server. On Workers each request gets
-  its own client, connected through the `HYPERDRIVE` binding, because a Worker's database
-  connection can't be shared between requests.
-- `scripts/cloudflare.mjs` empties the copy of local `.env` values that OpenNext puts into the
-  Worker, so this computer's settings are never uploaded. The Worker reads only its own vars
+- Pages: `scripts/cloudflare.mjs` builds a static export from a temporary copy without the API
+  routes and middleware (`.cloudflare-build/`), then writes `out/_headers` with the security
+  headers and a Content-Security-Policy that lists the hashes of the inline scripts. Pages use
+  no Worker processor time.
+- API: `src/worker.ts` sends `/api/*` to `handleApi` in `src/server/api.ts`, the same handlers
+  the Next.js API routes use on a Node server. Everything else is a static file.
+- Database: `src/server/db.ts` uses a shared pool on a Node server. On Workers each request gets
+  its own connection through the `HYPERDRIVE` binding, because a Worker's database connection
+  can't be shared between requests. Sign-in, the workspace and the tracker read with plain SQL
+  (`sql` and `snapshot`, one round trip in a read-only transaction); saves use Prisma.
+- Local `.env` values are never uploaded. The Worker reads only its own vars
   (`APP_URL`, optional `SESSION_TTL_HOURS`, `IDENTITY_MODE` and `IDENTITY_HEADER`) and the
   Hyperdrive binding.
 - `npm run test:e2e:cloudflare` runs the browser tests against the Worker build served locally
@@ -80,10 +87,11 @@ How it fits together:
 
 Cost notes, as of December 2026 (check the providers' current terms):
 
-- Cloudflare's free Workers plan allows 10 ms of processor time per request. Requests fit,
-  because time spent waiting on the database doesn't count and there is no password check. If
-  pages show "Error 1102", the free plan isn't enough and Workers Paid (US$5 a month) is. The
-  Worker's Metrics page in the Cloudflare dashboard shows processor time per request.
+- Cloudflare's free Workers plan allows 10 ms of processor time per request; time spent waiting
+  on the database doesn't count, and the limit is enforced loosely. Measured in December 2026:
+  pages 0 ms, reads about 2–25 ms (workspace up to about 50 ms with demo data), saves about
+  30–115 ms. If requests show "Error 1102", saves are the likeliest cause; Workers Paid (US$5 a
+  month) raises the limit. `npx wrangler tail --format json` shows each request's `cpuTime`.
 - Hyperdrive's free plan allows 100,000 database queries a day (reset at midnight UTC). Open
   pages check for changes every 15 seconds and stop after five minutes without use or while the
   tab is hidden; each check is two queries. One page in use all workday is about 4,000 queries,

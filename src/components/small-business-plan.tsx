@@ -181,14 +181,9 @@ export function SmallBusinessPlanPanel({ data, act, proposal, bom, canEdit }: Pr
           )}
         </div>
         <div className="panel-note">
-          Line 1 is a percent of the total proposal amount. Lines 2–8 are percents of the
-          subcontracted dollars; only lines 2 and 3 add up to 100%, because one small business can
-          also be VOSB, HUBZone, SDB or WOSB. ANCs and Indian tribes count as small and SDB whatever
-          their size. A supplier with no recorded size is counted as large. A plan is generally
-          required above {dollars(PLAN_RULES.planThreshold)} (
-          {dollars(PLAN_RULES.constructionThreshold)} for construction) when the prime is other than
-          small and subcontracting is possible; confirm the solicitation and the exceptions in FAR
-          19.702.
+          Lines 2–8 are percents of subcontracted dollars. Suppliers with no recorded size count as
+          large. Plans are generally required above {dollars(PLAN_RULES.planThreshold)} (
+          {dollars(PLAN_RULES.constructionThreshold)} for construction); see FAR 19.702.
         </div>
         {plan.issues.length ? <h3 className="sbp-subhead">Checks on this plan</h3> : null}
         <Issues plan={plan} bom={bom} data={data} />
@@ -318,7 +313,6 @@ function PlanMethods({ act, bom, canEdit }: { act: Act; bom: Bom; canEdit: boole
     <section className="panel">
       <header className="panel-header">
         <div>
-          <span className="section-kicker">PLAN NARRATIVE</span>
           <h2>How the goals and sources were found</h2>
         </div>
       </header>
@@ -329,11 +323,7 @@ function PlanMethods({ act, bom, canEdit }: { act: Act; bom: Bom; canEdit: boole
           void save();
         }}
       >
-        <Field
-          label="How the goals were set"
-          optional
-          hint="FAR 52.219-9(d)(4). For example: from the selected suppliers on this BOM and their size and status in SAM.gov."
-        >
+        <Field label="How the goals were set" optional hint="FAR 52.219-9(d)(4).">
           <textarea
             rows={3}
             maxLength={8000}
@@ -345,7 +335,7 @@ function PlanMethods({ act, bom, canEdit }: { act: Act; bom: Bom; canEdit: boole
         <Field
           label="How small business sources were identified"
           optional
-          hint="FAR 52.219-9(d)(5). For example: SBA Dynamic Small Business Search, SAM.gov, past suppliers."
+          hint="FAR 52.219-9(d)(5)."
         >
           <textarea
             rows={3}

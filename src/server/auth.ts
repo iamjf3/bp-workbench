@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { cookies, headers } from "next/headers";
 import type { TeamRole, User } from "@prisma/client";
-import { db } from "./db";
+import { sql, sqlTransaction } from "./db";
+import { asModel } from "./rows";
 import { appUrl } from "./env";
 import { AppError } from "./errors";
 
@@ -22,6 +22,35 @@ export type Account = User & { teamRole: TeamRole };
 
 const cookieName = "bp_workbench_session";
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
+// A record id in the same style as Prisma's cuid() defaults.
+const newId = () =>
+  `c${randomBytes(15)
+    .toString("base64url")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "0")}`;
+
+function sessionToken(request: Request) {
+  for (const part of (request.headers.get("cookie") || "").split(";")) {
+    const [name, ...value] = part.trim().split("=");
+    if (name === cookieName) {
+      const token = value.join("=");
+      return /^[a-f0-9]{64}$/.test(token) ? token : null;
+    }
+  }
+  return null;
+}
+
+/** The Set-Cookie value that starts a session, or ends it when `token` is empty. */
+function sessionCookie(token: string, expiresAt?: Date) {
+  return [
+    `${cookieName}=${token}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Strict",
+    ...(appUrl().protocol === "https:" ? ["Secure"] : []),
+    expiresAt ? `Expires=${expiresAt.toUTCString()}` : "Max-Age=0",
+  ].join("; ");
+}
 
 export function identityMode(): IdentityMode {
   const value = (process.env.IDENTITY_MODE || "choose").trim().toLowerCase();
@@ -47,26 +76,39 @@ export const publicUser = (user: Account) => ({
   view: user.teamRole.view,
 });
 
-export async function sessionUser(): Promise<Account | null> {
+export async function sessionUser(request: Request): Promise<Account | null> {
   if (identityMode() === "header") {
-    const email = (await headers()).get(identityHeader())?.trim().toLowerCase();
+    const email = request.headers.get(identityHeader())?.trim().toLowerCase();
     if (!email || email.length > 254) return null;
-    return db.user.findFirst({ where: { email, active: true }, include: { teamRole: true } });
+    return accountWhere('u."email" = $1', email);
   }
-  const token = (await cookies()).get(cookieName)?.value;
-  if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
-  // One query: open pages call this every few seconds, and hosted plans count queries.
-  return db.user.findFirst({
-    where: {
-      active: true,
-      sessions: { some: { tokenHash: digest(token), expiresAt: { gt: new Date() } } },
-    },
-    include: { teamRole: true },
-  });
+  const token = sessionToken(request);
+  if (!token) return null;
+  // One query: open pages call this every few seconds, so it is plain SQL (see ./db).
+  return accountWhere(
+    'EXISTS (SELECT 1 FROM "Session" s WHERE s."userId" = u."id" AND s."tokenHash" = $1 AND s."expiresAt" > now())',
+    digest(token),
+  );
 }
 
-export async function requireUser() {
-  const user = await sessionUser();
+/** The active person matching `condition` (on "User" u), with their team role. */
+async function accountWhere(condition: string, value: string): Promise<Account | null> {
+  const [row] = await sql(
+    `SELECT u.*, to_jsonb(t) AS "teamRoleRow" FROM "User" u JOIN "TeamRole" t ON t."id" = u."teamRoleId"
+     WHERE u."active" AND ${condition} LIMIT 1`,
+    [value],
+  );
+  if (!row) return null;
+  const { teamRoleRow, ...user } = row as Record<string, unknown> & { teamRoleRow: TeamRole };
+  const [account] = asModel<User>("User", [user]);
+  return {
+    ...account,
+    teamRole: { ...teamRoleRow, createdAt: new Date(String(teamRoleRow.createdAt)) },
+  };
+}
+
+export async function requireUser(request: Request) {
+  const user = await sessionUser(request);
   if (!user)
     throw new AppError(
       identityMode() === "header"
@@ -80,18 +122,11 @@ export async function requireUser() {
 /** The people to choose from. Only in "choose" mode; with single sign-on there is no list. */
 export async function choosablePeople() {
   if (identityMode() !== "choose") throw new AppError("Sign in through single sign-on.", 404);
-  const people = await db.user.findMany({
-    where: { active: true },
-    include: { teamRole: true },
-    orderBy: [{ name: "asc" }],
-    take: 1000,
-  });
-  return people.map((person) => ({
-    id: person.id,
-    name: person.name,
-    role: person.role,
-    teamRole: person.teamRole.name,
-  }));
+  const people = await sql<{ id: string; name: string; role: string; teamRole: string }>(
+    `SELECT u."id", u."name", u."role", t."name" AS "teamRole" FROM "User" u
+     JOIN "TeamRole" t ON t."id" = u."teamRoleId" WHERE u."active" ORDER BY u."name" ASC LIMIT 1000`,
+  );
+  return people;
 }
 
 function sessionHours() {
@@ -99,58 +134,44 @@ function sessionHours() {
   return Number.isFinite(configured) && configured >= 1 && configured <= 24 ? configured : 8;
 }
 
-/** "choose" mode: start working as this person. */
+/** "choose" mode: start working as this person. Returns them and the session cookie to set. */
 export async function choosePerson(userId: string) {
   if (identityMode() !== "choose") throw new AppError("Sign in through single sign-on.", 404);
-  const user = await db.user.findFirst({
-    where: { id: userId, active: true },
-    include: { teamRole: true },
-  });
+  const user = await accountWhere('u."id" = $1', userId);
   if (!user) throw new AppError("That person isn't on the team list anymore.", 404);
   const token = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + sessionHours() * 60 * 60_000);
-  await db.$transaction(async (tx) => {
-    await tx.session.deleteMany({ where: { expiresAt: { lt: new Date() } } });
-    await tx.session.create({ data: { userId: user.id, tokenHash: digest(token), expiresAt } });
-    await tx.auditEntry.create({
-      data: { userId: user.id, action: "PERSON_CHOSEN", entityType: "User", entityId: user.id },
-    });
+  await sqlTransaction(async (query) => {
+    await query('DELETE FROM "Session" WHERE "expiresAt" < now()');
+    await query(
+      'INSERT INTO "Session" ("id", "tokenHash", "userId", "expiresAt") VALUES ($1, $2, $3, $4)',
+      [newId(), digest(token), user.id, expiresAt],
+    );
+    await query(
+      `INSERT INTO "AuditEntry" ("id", "userId", "action", "entityType", "entityId")
+       VALUES ($1, $2, 'PERSON_CHOSEN', 'User', $2)`,
+      [newId(), user.id],
+    );
   });
-  (await cookies()).set(cookieName, token, {
-    httpOnly: true,
-    sameSite: "strict",
-    secure: appUrl().protocol === "https:",
-    path: "/",
-    expires: expiresAt,
-  });
-  return publicUser(user);
+  return { user: publicUser(user), cookie: sessionCookie(token, expiresAt) };
 }
 
-/** "choose" mode: stop working as the current person, to pick someone else. */
-export async function logout() {
-  const token = (await cookies()).get(cookieName)?.value;
-  if (token && /^[a-f0-9]{64}$/.test(token)) {
-    await db.$transaction(async (tx) => {
-      const session = await tx.session.findUnique({ where: { tokenHash: digest(token) } });
-      if (session) {
-        const removed = await tx.session.deleteMany({ where: { id: session.id } });
-        if (removed.count)
-          await tx.auditEntry.create({
-            data: {
-              userId: session.userId,
-              action: "LOGOUT",
-              entityType: "User",
-              entityId: session.userId,
-            },
-          });
-      }
+/** "choose" mode: stop working as the current person. Returns the cookie that ends the session. */
+export async function logout(request: Request) {
+  const token = sessionToken(request);
+  if (token) {
+    await sqlTransaction(async (query) => {
+      const [session] = await query<{ userId: string }>(
+        'DELETE FROM "Session" WHERE "tokenHash" = $1 RETURNING "userId"',
+        [digest(token)],
+      );
+      if (session)
+        await query(
+          `INSERT INTO "AuditEntry" ("id", "userId", "action", "entityType", "entityId")
+           VALUES ($1, $2, 'LOGOUT', 'User', $2)`,
+          [newId(), session.userId],
+        );
     });
   }
-  (await cookies()).set(cookieName, "", {
-    httpOnly: true,
-    sameSite: "strict",
-    secure: appUrl().protocol === "https:",
-    path: "/",
-    maxAge: 0,
-  });
+  return sessionCookie("");
 }

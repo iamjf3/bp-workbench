@@ -504,8 +504,7 @@ body {
   :is(.segmented, .workspace-tabs) > button:active:not(:disabled) {
     transform: scale(0.97);
   }
-  .badge,
-  .login-tag {
+  .badge {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -747,8 +746,7 @@ body {
     outline-offset: -3px;
   }
 
-  .notice,
-  .info-band {
+  .notice {
     border: 1px solid var(--line);
     border-radius: var(--radius);
     padding: 10px 12px;
@@ -1151,20 +1149,6 @@ body {
 .main-content:not(.is-tracker) > .notice {
   margin-bottom: var(--sp-5);
 }
-.workspace-footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px 20px;
-  margin-top: var(--sp-10);
-  padding-top: var(--sp-4);
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  font-size: var(--fs-xs);
-}
-.workspace-footer span:first-child {
-  font-weight: 650;
-}
 
 /* Center separately from the entrance transform so the toast stays anchored. */
 .save-message {
@@ -1253,7 +1237,6 @@ body {
     gap: var(--sp-3);
   }
   .panel,
-  .workflow-card,
   .proposal-context-strip,
   .tracker-summary,
   .metrics-grid {
@@ -1264,7 +1247,6 @@ body {
   }
   .panel-header,
   .panel-body,
-  .workflow-card,
   .panel-inline-empty,
   .details-grid {
     padding: var(--panel-pad);
@@ -1413,8 +1395,7 @@ body {
   .priority-due,
   .priority-description small,
   .activity-row p,
-  .activity-list > p,
-  .workflow-card li p {
+  .activity-list > p {
     font-size: var(--fs-sm);
     color: var(--muted);
   }
@@ -1462,22 +1443,6 @@ body {
     background: var(--good);
     border-radius: inherit;
     transition: width var(--t) var(--ease);
-  }
-  .workflow-card ol {
-    list-style: none;
-    padding: 0;
-    margin: var(--sp-5) 0 0;
-    display: grid;
-    gap: var(--sp-4);
-  }
-  .workflow-card li {
-    display: flex;
-    gap: 14px;
-  }
-  .workflow-card li > span {
-    flex: none;
-    color: var(--brand);
-    font-weight: 650;
   }
   .activity-row,
   .review-history-row {
@@ -1596,8 +1561,9 @@ body {
   .team-table th:not(:first-child) {
     text-align: right;
   }
+  /* Fits the 1280px layout without a sideways scroll; narrower screens scroll the table. */
   .bom-table {
-    min-width: 1030px;
+    min-width: 960px;
   }
   .bom-table th:first-child {
     width: 32%;
@@ -1871,18 +1837,11 @@ body {
   .requirement-line + .requirement-line {
     margin-top: var(--sp-4);
   }
-  .info-band,
   .recipient-downloads {
     color: var(--teal);
     background: var(--teal-soft);
     border-color: color-mix(in srgb, var(--teal) 30%, white);
   }
-  .info-band {
-    display: flex;
-    gap: 10px;
-    align-items: flex-start;
-  }
-  .info-band p,
   .recipient-downloads p {
     margin-top: 4px;
     color: var(--ink-2);
@@ -2354,9 +2313,10 @@ dialog.modal::backdrop {
   }
 }
 
+/* Sign-in: the app's dark top bar with the brand, and the team list centered below it. */
 .login-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(500px, 1fr);
+  grid-template-rows: auto 1fr;
   min-height: 100dvh;
 }
 .login-story,
@@ -2364,62 +2324,30 @@ dialog.modal::backdrop {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: clamp(32px, 5vw, 80px);
-  gap: var(--sp-8);
 }
 .login-story {
+  justify-content: center;
+  min-height: var(--topbar-h);
+  padding: 0 var(--gutter);
   background: var(--chrome);
   color: white;
-  align-items: flex-start;
 }
-.login-message {
-  margin-block: auto;
-  max-width: 670px;
-}
-.login-message .eyebrow {
-  color: #ff9aa7;
-}
-.login-story h1 {
-  margin: var(--sp-5) 0 var(--sp-6);
-  font-size: clamp(38px, 4.5vw, 68px);
-}
-.login-message p {
-  font-size: var(--fs-lg);
-  line-height: 1.6;
-  color: var(--chrome-text);
-}
-.login-principles {
-  display: grid;
-  gap: var(--sp-3);
-  margin-top: var(--sp-8);
-}
-.login-principles > span,
 .login-help {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
   font-weight: 550;
 }
-.login-principles svg {
-  color: #4cb782;
-}
-.login-story > small {
-  color: var(--chrome-text);
-}
 .login-panel {
   justify-content: center;
+  padding: clamp(30px, 5vw, 64px) var(--sp-5);
   background: var(--surface);
 }
 .login-form {
   width: 100%;
-  max-width: 560px;
+  max-width: 480px;
   margin: auto;
   animation: page-in var(--t-slow) var(--ease);
-}
-.login-form .login-tag {
-  color: var(--brand-hover);
-  background: var(--brand-soft);
-  font-weight: 650;
 }
 .login-form h2 {
   margin: var(--sp-5) 0 8px;
@@ -2574,8 +2502,7 @@ dialog.modal::backdrop {
   }
 }
 @media screen and (max-width: 900px) {
-  .app-shell,
-  .login-layout {
+  .app-shell {
     grid-template-columns: minmax(0, 1fr);
   }
   .main-content {
@@ -2614,21 +2541,6 @@ dialog.modal::backdrop {
   }
   :is(.app-shell, .main-shell) > .topbar .topbar-actions > .badge {
     display: none;
-  }
-  .login-layout {
-    grid-template-rows: auto 1fr;
-  }
-  .login-story {
-    padding: 0 var(--gutter);
-    min-height: var(--topbar-h);
-    justify-content: center;
-  }
-  .login-message,
-  .login-story > small {
-    display: none;
-  }
-  .login-panel {
-    padding: 30px var(--sp-5);
   }
 }
 @media screen and (max-width: 820px) {
@@ -2970,7 +2882,6 @@ dialog.modal::backdrop {
     max-width: none;
     overflow: visible;
     .panel,
-    .workflow-card,
     .metrics-grid,
     .bom-option,
     .priority-row,

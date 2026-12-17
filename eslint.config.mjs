@@ -8,7 +8,8 @@ const config = [
   {
     ignores: [
       ".next/**",
-      ".open-next/**",
+      ".cloudflare-build/**",
+      "out/**",
       ".wrangler/**",
       ".local/**",
       "node_modules/**",

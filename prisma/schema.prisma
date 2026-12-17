@@ -1,5 +1,8 @@
 generator client {
-  provider = "prisma-client-js"
+  provider   = "prisma-client-js"
+  // No Rust query engine: queries are built in JavaScript and sent through the pg driver
+  // adapter. Much lighter on Cloudflare Workers, where each request must stay small.
+  engineType = "client"
 }
 
 datasource db {

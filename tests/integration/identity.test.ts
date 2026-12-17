@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 
-// Stand-in for the request headers a single sign-on proxy would send.
+import { choosablePeople, requireUser, sessionUser } from "@/server/auth";
+
+// Stand-in for the request a single sign-on proxy would forward.
 const sent = new Headers();
-vi.mock("next/headers", () => ({
-  headers: async () => sent,
-  cookies: async () => ({ get: () => undefined, set: () => undefined }),
-}));
-const { choosablePeople, requireUser, sessionUser } = await import("@/server/auth");
+const request = () => new Request("http://127.0.0.1/api/workspace", { headers: sent });
 
 const tag = `sso-${randomUUID().slice(0, 10)}`;
 const email = `${tag}@example.invalid`;
@@ -28,20 +26,20 @@ afterAll(async () => {
 describe("single sign-on identity (IDENTITY_MODE=header)", () => {
   it("finds the person named by the header, case-insensitively, with their team role", async () => {
     sent.set("X-Forwarded-Email", email.toUpperCase());
-    const user = await sessionUser();
+    const user = await sessionUser(request());
     expect(user?.email).toBe(email);
     expect(user?.teamRole.name).toBe("B&P");
   });
 
   it("lets no one in without the header, or for someone not on the team list or turned off", async () => {
-    expect(await sessionUser()).toBeNull();
-    await expect(requireUser()).rejects.toThrow("didn't name anyone on the team");
+    expect(await sessionUser(request())).toBeNull();
+    await expect(requireUser(request())).rejects.toThrow("didn't name anyone on the team");
     sent.set("X-Forwarded-Email", `${tag}-stranger@example.invalid`);
-    expect(await sessionUser()).toBeNull();
+    expect(await sessionUser(request())).toBeNull();
     sent.set("X-Forwarded-Email", email);
     await db.user.update({ where: { email }, data: { active: false } });
     try {
-      expect(await sessionUser()).toBeNull();
+      expect(await sessionUser(request())).toBeNull();
     } finally {
       await db.user.update({ where: { email }, data: { active: true } });
     }

@@ -14,12 +14,17 @@ advisories; neither this note nor a dependency's license establishes safety.
 
 ## Cloudflare hosting (December 15, 2026)
 
-Hosting on Cloudflare Workers added `@opennextjs/cloudflare` 1.21.0 and `wrangler` 4.173.1
-(development only), and `@prisma/adapter-pg` 6.19.3 with `pg` 8.23.1, which the Worker uses to
-reach PostgreSQL through Hyperdrive. OpenNext 1.21.0 requires Next.js 15.5.29 or later, so
+Hosting on Cloudflare Workers added `wrangler` 4.173.1 (development only), and
+`@prisma/adapter-pg` 6.19.3 with `pg` 8.23.1, which reach PostgreSQL through Hyperdrive.
 Next.js and eslint-config-next moved from 15.5.28 to 15.5.29, and the `esbuild` override from
-0.28.1 to 0.28.2 to match OpenNext's pinned version. A Node server still uses Prisma's usual
-engine; only the Worker uses the adapter. The same checks apply to these pins.
+0.28.1 to 0.28.2. The same checks apply to these pins.
+
+December 17, 2026: `@opennextjs/cloudflare` was removed. Running Next.js and Prisma's query
+engine inside the Worker used 55–260 ms of processor time per request, far over the free
+plan's 10 ms, and pages failed with error 1102. Pages are now a static export served as
+Workers static assets, and a small Worker handles only `/api/*`. Prisma's generator uses
+`engineType = "client"` (no Rust or WebAssembly engine) with the `pg` adapter on Node and
+Workers alike, and the busiest reads use plain SQL through `pg`.
 
 ## Transitive overrides
 

@@ -1,13 +1,17 @@
-import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { AppError } from "./errors";
 import { appUrl } from "./env";
 import { z } from "zod";
 
-export function response(body: unknown, status = 200) {
-  return NextResponse.json(body, {
+export function response(body: unknown, status = 200, headers: Record<string, string> = {}) {
+  return new Response(JSON.stringify(body), {
     status,
-    headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
   });
 }
 export function sameOrigin(request: Request) {
@@ -26,7 +30,8 @@ export async function jsonBody(request: Request, limitKb = 64) {
   const reader = request.body?.getReader();
   if (!reader) throw new AppError("Request body is required.");
   let bytes = 0;
-  const chunks: Uint8Array[] = [];
+  let text = "";
+  const decoder = new TextDecoder();
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -35,10 +40,10 @@ export async function jsonBody(request: Request, limitKb = 64) {
       await reader.cancel();
       throw tooLarge();
     }
-    chunks.push(value);
+    text += decoder.decode(value, { stream: true });
   }
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    return JSON.parse(text + decoder.decode()) as unknown;
   } catch {
     throw new AppError("Request JSON is invalid.");
   }

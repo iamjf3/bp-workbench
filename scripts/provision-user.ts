@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { createPrisma } from "@/server/db";
 
 /**
  * Adds a person to the team list from the command line, for the first manager or a script.
@@ -32,7 +32,7 @@ async function main() {
     !["ANALYST", "MANAGER"].includes(role)
   )
     throw new Error("Provide a valid --email, --name, and --role ANALYST or MANAGER.");
-  const db = new PrismaClient();
+  const db = createPrisma(process.env.DATABASE_URL || "");
   try {
     const teamRole = await db.teamRole.findFirst({ where: { name: teamRoleName, active: true } });
     if (!teamRole) throw new Error(`There is no active team role named "${teamRoleName}".`);

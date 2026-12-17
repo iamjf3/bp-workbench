@@ -133,7 +133,6 @@ export function AuditExportPanel({ proposal, changes }: { proposal: Proposal; ch
       <section className="panel">
         <header className="panel-header">
           <div>
-            <span className="section-kicker">AUDIT READINESS</span>
             <h2>Audit package</h2>
           </div>
           <div className="sbp-actions">
@@ -185,11 +184,8 @@ export function AuditExportPanel({ proposal, changes }: { proposal: Proposal; ch
           ) : null}
         </div>
         <div className="panel-note">
-          The checks look for what DCMA purchasing system reviews and DCAA proposal audits most
-          often cite: missing or expired quotes, undated evidence, price analysis without a method
-          or conclusion, sole sources without a justification, missing exclusion checks and
-          unreviewed BOMs. A passed check means the record is there and consistent, not that the
-          reasoning is adequate. The package can be downloaded with open blockers; it lists them.
+          A passed check means the record is there and consistent, not that the reasoning is
+          adequate.
         </div>
       </section>
 
@@ -197,7 +193,6 @@ export function AuditExportPanel({ proposal, changes }: { proposal: Proposal; ch
         <section className="panel">
           <header className="panel-header">
             <div>
-              <span className="section-kicker">FINDINGS</span>
               <h2>
                 {shown.length.toLocaleString("en-US")} of {findings.length.toLocaleString("en-US")}
               </h2>
@@ -365,7 +360,6 @@ export function AuditExportPanel({ proposal, changes }: { proposal: Proposal; ch
       <section className="panel">
         <header className="panel-header">
           <div>
-            <span className="section-kicker">PACKAGE CONTENTS</span>
             <h2>Numbered folders</h2>
           </div>
         </header>
@@ -380,11 +374,8 @@ export function AuditExportPanel({ proposal, changes }: { proposal: Proposal; ch
           </ol>
         </div>
         <div className="panel-note">
-          Original documents are not stored in the workbench. Each quote, agreement, justification
-          and exclusion search gets a placeholder that names it and where it is recorded as kept, so
-          the folder can be completed from the approved document store. The manifest holds a SHA-256
-          digest of every file. A manager&apos;s package holds the complete change history; an
-          analyst&apos;s holds their own actions and is labeled as a working package.
+          Original documents aren&apos;t stored here; each gets a placeholder naming where it&apos;s
+          kept.
         </div>
       </section>
     </div>
