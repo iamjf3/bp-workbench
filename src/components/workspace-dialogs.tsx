@@ -89,6 +89,21 @@ function inputText(value: FormDataEntryValue | undefined) {
   return String(value || "").trim();
 }
 
+/** One-time charges on the pricing form, in the standard BOM template's order where it has them. */
+const CHARGE_FIELDS = [
+  ["nre", "NRE"],
+  ["base", "Base"],
+  ["pcb", "PCB"],
+  ["solder", "Solder"],
+  ["stencils", "Stencils"],
+  ["waveRouter", "Wave/router"],
+  ["pallet", "Pallet"],
+  ["tooling", "Tooling"],
+  ["packaging", "Packaging"],
+  ["freight", "Freight"],
+  ["otherCharges", "Other charges"],
+] as const;
+
 export function WorkspaceDialogs(props: Props) {
   switch (props.dialog.type) {
     case "contract":
@@ -699,6 +714,8 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
   );
   const agreement = kind === "LTA" ? agreements.find((row) => row.id === agreementId) : undefined;
   const [tiers, setTiers] = useState<PriceTier[]>([{ min: "1", max: null, unitPrice: "" }]);
+  // A pack price sets the unit price, so the quantity ranges become optional.
+  const [packCost, setPackCost] = useState("");
   const { busy, error, save } = useSave(act, onClose);
   function updateTier(index: number, key: keyof PriceTier, value: string) {
     setTiers((current) =>
@@ -742,12 +759,13 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
                   }
                 : {}),
             moq: inputText(input.moq),
-            tiers,
-            nre: inputText(input.nre) || "0",
-            tooling: inputText(input.tooling) || "0",
-            packaging: inputText(input.packaging) || "0",
-            freight: inputText(input.freight) || "0",
-            otherCharges: inputText(input.otherCharges) || "0",
+            tiers: packCost.trim() ? tiers.filter((tier) => tier.unitPrice.trim()) : tiers,
+            packQuantity: inputText(input.packQuantity) ? Number(input.packQuantity) : null,
+            packCost: packCost.trim() || null,
+            tariffEach: inputText(input.tariffEach) || "0",
+            ...Object.fromEntries(
+              CHARGE_FIELDS.map(([name]) => [name, inputText(input[name]) || "0"]),
+            ),
             evidenceReference: inputText(input.evidenceReference),
             issuedDate: inputText(input.issuedDate) || null,
             supplierReceivedOn: inputText(input.supplierReceivedOn) || null,
@@ -957,6 +975,21 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
             <span>Unit price</span>
             <span />
           </div>
+          <div className="form-grid three-col">
+            <Field label="Sold in packs of" optional hint="Purchases round up to whole packs.">
+              <input name="packQuantity" type="number" min="1" max="1000000000" step="1" />
+            </Field>
+            <Field label="Price per pack" optional hint="Replaces the unit price ranges.">
+              <input
+                name="packCost"
+                type="number"
+                min="0"
+                step="0.000001"
+                value={packCost}
+                onChange={(event) => setPackCost(event.target.value)}
+              />
+            </Field>
+          </div>
           {tiers.map((tier, index) => (
             <div className="tier-row" key={index}>
               <input
@@ -966,7 +999,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
                 max="1000000000"
                 step="1"
                 value={tier.min}
-                required
+                required={!packCost.trim()}
                 onChange={(event) => updateTier(index, "min", event.target.value)}
               />
               <input
@@ -985,7 +1018,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
                 min="0"
                 step="0.000001"
                 value={tier.unitPrice}
-                required
+                required={!packCost.trim()}
                 onChange={(event) => updateTier(index, "unitPrice", event.target.value)}
               />
               <button
@@ -1009,13 +1042,10 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
         <div className="form-section optional-section">
           <span className="section-kicker">ADDITIONAL CHARGES &amp; REQUIREMENTS</span>
           <div className="form-grid three-col">
-            {[
-              ["nre", "NRE charge"],
-              ["tooling", "Tooling charge"],
-              ["packaging", "Packaging charge"],
-              ["freight", "Freight charge"],
-              ["otherCharges", "Other charges"],
-            ].map(([name, title]) => (
+            <Field label="Tariff per unit" optional>
+              <input type="number" min="0" step="0.000001" name="tariffEach" defaultValue="0" />
+            </Field>
+            {CHARGE_FIELDS.map(([name, title]) => (
               <Field label={title} optional key={name}>
                 <input type="number" min="0" step="0.01" name={name} defaultValue="0" />
               </Field>
@@ -1086,6 +1116,14 @@ export function QuoteFacts({ quote }: { quote: Quote }) {
       </dl>
       <div className="quote-subsection">
         <strong>Price per quantity</strong>
+        {quote.packQuantity ? (
+          <div className="fact-row">
+            <span>Pack of {quote.packQuantity}</span>
+            <strong>
+              {quote.packCost ? money(quote.packCost, quote.currency, 6) : "Range price"}
+            </strong>
+          </div>
+        ) : null}
         {quote.tiers.length ? (
           quote.tiers.map((tier, index) => (
             <div className="fact-row" key={index}>
@@ -1101,16 +1139,20 @@ export function QuoteFacts({ quote }: { quote: Quote }) {
       </div>
       <div className="quote-subsection">
         <strong>Additional charges</strong>
-        {[
-          ["NRE", quote.nre],
-          ["Tooling", quote.tooling],
-          ["Packaging", quote.packaging],
-          ["Freight", quote.freight],
-          ["Other", quote.otherCharges],
-        ].map(([title, value]) => (
-          <div key={title} className="fact-row">
+        {Number(quote.tariffEach ?? 0) ? (
+          <div className="fact-row">
+            <span>Tariff per unit</span>
+            <strong>{money(quote.tariffEach ?? "0", quote.currency, 6)}</strong>
+          </div>
+        ) : null}
+        {CHARGE_FIELDS.filter(
+          ([name]) =>
+            ["nre", "tooling", "packaging", "freight", "otherCharges"].includes(name) ||
+            Number(quote[name] ?? 0),
+        ).map(([name, title]) => (
+          <div key={name} className="fact-row">
             <span>{title}</span>
-            <strong>{value ? money(value, quote.currency) : "N/A"}</strong>
+            <strong>{quote[name] ? money(quote[name] ?? "0", quote.currency) : "N/A"}</strong>
           </div>
         ))}
       </div>
@@ -1173,6 +1215,7 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
   const [method, setMethod] = useState<AnalysisMethod | "">(item?.analysisMethod ?? "");
   const [analysis, setAnalysis] = useState(item?.analysisNote ?? "");
   const [justification, setJustification] = useState(item?.justificationReference ?? "");
+  const [exceptions, setExceptions] = useState(item?.exceptionsNote ?? "");
   const { busy, error, save } = useSave(act, onClose);
   if (!bom || !item) return null;
   const restricted =
@@ -1184,13 +1227,15 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
     Boolean(item.selectedQuoteId) &&
     (kept(reason, item.selectionReason) ||
       kept(analysis, item.analysisNote) ||
-      kept(justification, item.justificationReference));
+      kept(justification, item.justificationReference) ||
+      kept(exceptions, item.exceptionsNote ?? ""));
   const edited =
     reason.trim() !== item.selectionReason.trim() ||
     basis !== item.sourcingBasis ||
     method !== item.analysisMethod ||
     analysis.trim() !== item.analysisNote.trim() ||
-    justification.trim() !== item.justificationReference.trim();
+    justification.trim() !== item.justificationReference.trim() ||
+    exceptions.trim() !== (item.exceptionsNote ?? "").trim();
   const all = data.quotes.filter(
     (quote) => quote.partNumber.toUpperCase() === item.partNumber.toUpperCase(),
   );
@@ -1238,6 +1283,14 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
             value={reason}
             onChange={(event) => setReason(event.target.value)}
             placeholder="Why this source is appropriate for this BOM"
+          />
+        </Field>
+        <Field label="Exceptions / notes" optional hint="The supplier's exceptions to the request.">
+          <textarea
+            rows={2}
+            maxLength={2000}
+            value={exceptions}
+            onChange={(event) => setExceptions(event.target.value)}
           />
         </Field>
         <div className="form-grid analysis-grid">
@@ -1370,6 +1423,7 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
                             analysisMethod: method || (quote.kind === "LTA" ? "LTA_PRICE" : ""),
                             analysisNote: analysis.trim(),
                             justificationReference: restricted ? justification.trim() : "",
+                            exceptionsNote: exceptions.trim(),
                           })
                         }
                       >

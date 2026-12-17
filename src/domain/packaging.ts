@@ -169,3 +169,6 @@ export function sizeText(request: {
   if (request.weight) parts.push(`${request.weight} ${request.weightUnit.toLowerCase()}`);
   return parts.join(" · ") || "Not entered";
 }
+
+/** The team quotes packaging with one company. Until it's renamed, its supplier record has this name. */
+export const DEFAULT_PACKAGING_COMPANY = "Packaging company";

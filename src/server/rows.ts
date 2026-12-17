@@ -9,7 +9,22 @@ export const decimalFields: Partial<Record<Prisma.ModelName, string[]>> = {
   // of the schema isn't available on Cloudflare Workers.
   Bom: ["quantity", "proposalAmount"],
   BomItem: ["quantity"],
-  Quote: ["moq", "nre", "tooling", "packaging", "freight", "otherCharges"],
+  Quote: [
+    "moq",
+    "nre",
+    "tooling",
+    "packaging",
+    "freight",
+    "otherCharges",
+    "packCost",
+    "tariffEach",
+    "base",
+    "pcb",
+    "solder",
+    "stencils",
+    "waveRouter",
+    "pallet",
+  ],
   PackagingRequest: ["length", "width", "height", "weight", "setupCharge"],
 };
 

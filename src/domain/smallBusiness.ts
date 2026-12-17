@@ -54,6 +54,7 @@ export const SOCIOECONOMIC_LABELS: Record<Socioeconomic, string> = {
   WOSB: "Woman-owned (WOSB)",
   ANC: "Alaska Native Corporation (ANC)",
   INDIAN_TRIBE: "Indian tribe",
+  HBCU_MI: "Historically Black college or university / minority institution (HBCU/MI)",
 };
 
 /**

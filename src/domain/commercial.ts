@@ -21,15 +21,45 @@ export function validQuantity(value: string): boolean {
   return units(value) !== null;
 }
 
-export function validateQuoteCommercial(
-  quote: Pick<
-    Quote,
-    "tiers" | "moq" | "currency" | "nre" | "tooling" | "packaging" | "freight" | "otherCharges"
-  >,
-): string | null {
+/** One-time charges, each counted once per line that uses the quote. */
+export const ONE_TIME_CHARGES = [
+  "nre",
+  "tooling",
+  "packaging",
+  "freight",
+  "otherCharges",
+  "base",
+  "pcb",
+  "solder",
+  "stencils",
+  "waveRouter",
+  "pallet",
+] as const;
+export type OneTimeCharge = (typeof ONE_TIME_CHARGES)[number];
+type Commercial = Pick<
+  Quote,
+  "tiers" | "moq" | "currency" | "packQuantity" | "packCost" | "tariffEach" | OneTimeCharge
+>;
+const charge = (quote: Partial<Record<OneTimeCharge, string>>, name: OneTimeCharge) =>
+  quote[name] ?? "0";
+const packCostOf = (quote: Pick<Quote, "packCost">) =>
+  quote.packCost === null || quote.packCost === undefined || quote.packCost === ""
+    ? null
+    : quote.packCost;
+
+export function validateQuoteCommercial(quote: Commercial): string | null {
   if (!/^[A-Z]{3}$/.test(quote.currency)) return "Use a three-letter currency code.";
   if (units(quote.moq) === null) return "MOQ must be a positive whole number (up to one billion).";
-  if (!quote.tiers.length || quote.tiers.length > 50)
+  const packQuantity = quote.packQuantity ?? null;
+  if (packQuantity !== null && units(String(packQuantity)) === null)
+    return "Pack quantity must be a positive whole number.";
+  const packCost = packCostOf(quote);
+  if (packCost !== null) {
+    if (decimal(packCost) === null)
+      return "Pack price must be a nonnegative number with at most six decimal places.";
+    if (packQuantity === null) return "Enter how many units are in a pack.";
+  }
+  if (quote.tiers.length > 50 || (!quote.tiers.length && packCost === null))
     return "Add between one and fifty quantity price ranges.";
   const sorted = [...quote.tiers].sort((a, b) => Number(a.min) - Number(b.min));
   let lastMax = 0n;
@@ -44,16 +74,11 @@ export function validateQuoteCommercial(
       return "Unit prices must be nonnegative numbers with at most six decimal places.";
     lastMax = max ?? MAX_QUANTITY;
   }
-  for (const charge of [
-    quote.nre,
-    quote.tooling,
-    quote.packaging,
-    quote.freight,
-    quote.otherCharges,
-  ]) {
-    if (decimal(charge, 2) === null)
+  for (const name of ONE_TIME_CHARGES)
+    if (decimal(charge(quote, name), 2) === null)
       return "Additional charges must be nonnegative amounts with at most two decimal places.";
-  }
+  if (decimal(quote.tariffEach ?? "0") === null)
+    return "Tariff must be a nonnegative amount with at most six decimal places.";
   return null;
 }
 
@@ -63,33 +88,90 @@ export type CommercialCost = {
   purchasedQuantity: string;
   currency: string;
 };
-/** A tier applies to actual purchased quantity after MOQ. Gaps do not extrapolate pricing. */
-export function quoteCost(quote: Quote, quantity: string): CommercialCost | null {
+/** Every amount behind a line's cost, as the standard BOM template lays it out. */
+export type QuoteBreakdown = CommercialCost & {
+  requestedQuantity: string;
+  /** Whole packs bought, when the supplier sells in packs. */
+  packs: string | null;
+  /** Requested quantity at the unit price. */
+  extendedPrice: string;
+  /** What buying up to the MOQ or a whole pack adds. */
+  excess: string;
+  tariffExtended: string;
+  charges: Record<OneTimeCharge, string>;
+};
+/** Six-place fixed point to text, without trailing zeros past two places. */
+function price(value: bigint): string {
+  const whole = value / SCALE;
+  const fraction = (value % SCALE)
+    .toString()
+    .padStart(6, "0")
+    .replace(/0{1,4}$/, "");
+  return `${whole}.${fraction.padEnd(2, "0")}`;
+}
+/**
+ * A tier applies to actual purchased quantity after MOQ and whole packs. Gaps do not extrapolate
+ * pricing. A pack price sets the unit price instead.
+ */
+export function quoteBreakdown(quote: Quote, quantity: string): QuoteBreakdown | null {
   if (validateQuoteCommercial(quote)) return null;
   const requested = units(quantity);
   const moq = units(quote.moq);
   if (requested === null || moq === null) return null;
-  const purchased = requested > moq ? requested : moq;
-  const tier = quote.tiers.find((value) => {
-    const min = units(value.min)!;
-    const max = value.max === null ? null : units(value.max)!;
-    return purchased >= min && (max === null || purchased <= max);
-  });
-  if (!tier) return null;
-  const unitPrice = decimal(tier.unitPrice)!;
-  const charges = [
-    quote.nre,
-    quote.tooling,
-    quote.packaging,
-    quote.freight,
-    quote.otherCharges,
-  ].reduce((sum, value) => sum + decimal(value, 2)!, 0n);
+  const packSize = quote.packQuantity ? BigInt(quote.packQuantity) : null;
+  const needed = requested > moq ? requested : moq;
+  const packs = packSize ? (needed + packSize - 1n) / packSize : null;
+  const purchased = packs && packSize ? packs * packSize : needed;
+  const packCost = packCostOf(quote);
+  let material: bigint;
+  let unitPrice: bigint;
+  let unitText: string;
+  if (packCost !== null && packs && packSize) {
+    const perPack = decimal(packCost)!;
+    material = perPack * packs;
+    unitPrice = (perPack + packSize / 2n) / packSize;
+    unitText = price(unitPrice);
+  } else {
+    const tier = quote.tiers.find((value) => {
+      const min = units(value.min)!;
+      const max = value.max === null ? null : units(value.max)!;
+      return purchased >= min && (max === null || purchased <= max);
+    });
+    if (!tier) return null;
+    unitPrice = decimal(tier.unitPrice)!;
+    material = unitPrice * purchased;
+    unitText = tier.unitPrice;
+  }
+  // The requested share of what is bought; the rest is excess.
+  const extended =
+    packCost !== null && packSize
+      ? (decimal(packCost)! * requested + packSize / 2n) / packSize
+      : unitPrice * requested;
+  const tariff = decimal(quote.tariffEach ?? "0")! * requested;
+  const charges = Object.fromEntries(
+    ONE_TIME_CHARGES.map((name) => [name, decimal(charge(quote, name), 2)!]),
+  ) as Record<OneTimeCharge, bigint>;
+  const oneTime = Object.values(charges).reduce((sum, value) => sum + value, 0n);
   return {
-    total: money(unitPrice * purchased + charges),
-    unitPrice: tier.unitPrice,
+    total: money(material + tariff + oneTime),
+    unitPrice: unitText,
     purchasedQuantity: purchased.toString(),
     currency: quote.currency,
+    requestedQuantity: requested.toString(),
+    packs: packs === null ? null : packs.toString(),
+    extendedPrice: money(extended),
+    excess: money(material - extended),
+    tariffExtended: money(tariff),
+    charges: Object.fromEntries(
+      ONE_TIME_CHARGES.map((name) => [name, money(charges[name])]),
+    ) as Record<OneTimeCharge, string>,
   };
+}
+export function quoteCost(quote: Quote, quantity: string): CommercialCost | null {
+  const breakdown = quoteBreakdown(quote, quantity);
+  if (!breakdown) return null;
+  const { total, unitPrice, purchasedQuantity, currency } = breakdown;
+  return { total, unitPrice, purchasedQuantity, currency };
 }
 export const calculateQuoteCost = quoteCost;
 

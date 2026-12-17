@@ -1,7 +1,7 @@
 "use client";
 
 import { SlideGroup } from "./motion";
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState, type FormEvent } from "react";
 import type { Bom, BomItem, CommodityGroup, Proposal, Workspace } from "@/shared/contracts";
 import {
   COLUMN_HEADINGS,
@@ -24,7 +24,17 @@ import {
   type PlanTable,
 } from "@/domain/planExport";
 import type { Act } from "./workbench";
-import { Badge, Dialog, Field, Icon, downloadContent, formatDate, label } from "./ui";
+import {
+  Badge,
+  Dialog,
+  EmptyState,
+  Field,
+  FormShell,
+  Icon,
+  downloadContent,
+  formatDate,
+  label,
+} from "./ui";
 
 type Props = { data: Workspace; act: Act; proposal: Proposal; bom: Bom; canEdit: boolean };
 
@@ -36,6 +46,7 @@ export function SmallBusinessPlanPanel({ data, act, proposal, bom, canEdit }: Pr
   const [title, setTitle] = useState(DEFAULT_TITLE);
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [notice, setNotice] = useState("");
+  const [generating, setGenerating] = useState(false);
   const plan = useMemo(
     () =>
       buildSmallBusinessPlan({
@@ -85,6 +96,34 @@ export function SmallBusinessPlanPanel({ data, act, proposal, bom, canEdit }: Pr
     window.setTimeout(() => setNotice(""), 4000);
   }
 
+  // Not shown until someone generates it, which asks for the total proposal amount.
+  if (bom.proposalAmount === null)
+    return (
+      <div className="page-stack" id="page-sbplan" role="tabpanel" aria-labelledby="tab-sbplan">
+        <section className="panel">
+          <EmptyState
+            icon="table"
+            title="No small business plan yet"
+            detail={canEdit ? undefined : "The BOM owner or a manager can generate it."}
+            action={
+              canEdit ? (
+                <button
+                  type="button"
+                  className="button primary"
+                  onClick={() => setGenerating(true)}
+                >
+                  Generate small business plan
+                </button>
+              ) : undefined
+            }
+          />
+        </section>
+        {generating ? (
+          <GenerateDialog act={act} bom={bom} onClose={() => setGenerating(false)} />
+        ) : null}
+      </div>
+    );
+
   const blockers = plan.issues.filter((issue) => issue.level === "blocker").length;
   return (
     <div className="page-stack" id="page-sbplan" role="tabpanel" aria-labelledby="tab-sbplan">
@@ -93,10 +132,6 @@ export function SmallBusinessPlanPanel({ data, act, proposal, bom, canEdit }: Pr
           <div>
             <span className="section-kicker">FAR 52.219-9 · {bom.number}</span>
             <h2>Small business subcontracting plan</h2>
-            <p>
-              Worked out from the supplier selected on each Buy line of {bom.name}. Change a
-              selection or a supplier’s status and the tables update.
-            </p>
           </div>
           <div className="button-row">
             <button
@@ -188,7 +223,6 @@ export function SmallBusinessPlanPanel({ data, act, proposal, bom, canEdit }: Pr
         {plan.issues.length ? <h3 className="sbp-subhead">Checks on this plan</h3> : null}
         <Issues plan={plan} bom={bom} data={data} />
       </section>
-      <PlanMethods key={bom.id} act={act} bom={bom} canEdit={canEdit} />
       <Breakdown plan={plan} bom={bom} data={data} />
       {groupsOpen ? (
         <CommodityGroupsDialog
@@ -272,93 +306,42 @@ function ProposalAmount({ act, bom, canEdit }: { act: Act; bom: Bom; canEdit: bo
   );
 }
 
-/** The FAR 52.219-9(d)(4) and (d)(5) narratives that go with the goal tables. */
-function PlanMethods({ act, bom, canEdit }: { act: Act; bom: Bom; canEdit: boolean }) {
-  const [goal, setGoal] = useState(bom.goalMethod);
-  const [source, setSource] = useState(bom.sourceMethod);
-  const [opened, setOpened] = useState({
-    goalMethod: bom.goalMethod,
-    sourceMethod: bom.sourceMethod,
-  });
+/** Asks for the total proposal amount, then shows the plan. */
+function GenerateDialog({ act, bom, onClose }: { act: Act; bom: Bom; onClose: () => void }) {
+  const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const local = goal !== opened.goalMethod || source !== opened.sourceMethod;
-  // Someone else saved while this was open: show their text unless there is a local edit.
-  if (
-    !local &&
-    (opened.goalMethod !== bom.goalMethod || opened.sourceMethod !== bom.sourceMethod)
-  ) {
-    setOpened({ goalMethod: bom.goalMethod, sourceMethod: bom.sourceMethod });
-    setGoal(bom.goalMethod);
-    setSource(bom.sourceMethod);
-  }
-  async function save() {
+  async function generate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     setBusy(true);
     setError("");
     try {
-      await act("savePlanMethods", {
+      await act("setProposalAmount", {
         bomId: bom.id,
-        goalMethod: goal.trim(),
-        sourceMethod: source.trim(),
-        expected: opened,
+        amount: value.replace(/[$,\s]/g, ""),
+        expected: bom.proposalAmount,
       });
-      setOpened({ goalMethod: goal.trim(), sourceMethod: source.trim() });
+      onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The methods could not be saved.");
-    } finally {
+      setError(cause instanceof Error ? cause.message : "The plan could not be generated.");
       setBusy(false);
     }
   }
   return (
-    <section className="panel">
-      <header className="panel-header">
-        <div>
-          <h2>How the goals and sources were found</h2>
-        </div>
-      </header>
-      <form
-        className="panel-body sbp-methods"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void save();
-        }}
-      >
-        <Field label="How the goals were set" optional hint="FAR 52.219-9(d)(4).">
-          <textarea
-            rows={3}
-            maxLength={8000}
-            value={goal}
-            disabled={!canEdit || busy}
-            onChange={(event) => setGoal(event.target.value)}
+    <Dialog title="Generate small business plan" onClose={onClose} busy={busy}>
+      <FormShell error={error} busy={busy} label="Generate" onSubmit={generate} onClose={onClose}>
+        <Field label="Total proposal amount (USD)" hint="The full price of this configuration.">
+          <input
+            inputMode="decimal"
+            required
+            autoFocus
+            placeholder="0.00"
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
           />
         </Field>
-        <Field
-          label="How small business sources were identified"
-          optional
-          hint="FAR 52.219-9(d)(5)."
-        >
-          <textarea
-            rows={3}
-            maxLength={8000}
-            value={source}
-            disabled={!canEdit || busy}
-            onChange={(event) => setSource(event.target.value)}
-          />
-        </Field>
-        {canEdit ? (
-          <div className="form-actions">
-            <button className="button secondary compact" type="submit" disabled={!local || busy}>
-              {busy ? "Saving…" : "Save narrative"}
-            </button>
-          </div>
-        ) : null}
-        {error ? (
-          <span className="notice error" role="alert">
-            {error}
-          </span>
-        ) : null}
-      </form>
-    </section>
+      </FormShell>
+    </Dialog>
   );
 }
 

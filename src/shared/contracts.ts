@@ -76,6 +76,8 @@ export type BomItem = {
   analysisNote: string;
   /** Where a sole, single or directed source justification and its approval are kept. */
   justificationReference: string;
+  /** The supplier's exceptions or notes for this line. */
+  exceptionsNote?: string;
   coverage: "MAKE" | "UNPRICED" | "QUOTE" | "LTA" | "HISTORICAL";
   selectedCost: string | null;
   recommendedQuoteId: string | null;
@@ -159,6 +161,7 @@ export const SOCIOECONOMIC = [
   "WOSB",
   "ANC",
   "INDIAN_TRIBE",
+  "HBCU_MI",
 ] as const;
 export type Socioeconomic = (typeof SOCIOECONOMIC)[number];
 /** Commodity codes reported together as one line of the small business plan. */
@@ -190,6 +193,19 @@ export type Quote = {
   packaging: string;
   freight: string;
   otherCharges: string;
+  /** Sold in packs of this many units. Purchases round up to whole packs. */
+  packQuantity?: number | null;
+  /** The price of one pack. When given, it sets the unit price instead of the ranges. */
+  packCost?: string | null;
+  /** Tariff per unit. */
+  tariffEach?: string;
+  /** One-time charges listed on their own in the standard BOM template. */
+  base?: string;
+  pcb?: string;
+  solder?: string;
+  stencils?: string;
+  waveRouter?: string;
+  pallet?: string;
   evidenceReference: string;
   /** The date on the supplier's document. */
   issuedDate: string | null;

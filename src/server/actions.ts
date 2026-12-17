@@ -24,6 +24,7 @@ import {
   validateQuoteCommercial,
 } from "@/domain/commercial";
 import { groupRfqDemand, validateHierarchy } from "@/domain/sourcing";
+import { DEFAULT_PACKAGING_COMPANY } from "@/domain/packaging";
 import { csvDocument } from "@/domain/export";
 import type { ActivityType } from "@/tracker/app/domain/types";
 import { AppError, conflict } from "./errors";
@@ -102,13 +103,21 @@ const quoteSchema = z
     moq: units,
     tiers: z
       .array(z.object({ min: units, max: units.nullable(), unitPrice: decimal }).strict())
-      .min(1)
       .max(50),
     nre: decimal,
     tooling: decimal,
     packaging: decimal,
     freight: decimal,
     otherCharges: decimal,
+    packQuantity: z.number().int().min(1).max(1_000_000_000).nullable().optional(),
+    packCost: decimal.nullable().optional(),
+    tariffEach: decimal.optional(),
+    base: decimal.optional(),
+    pcb: decimal.optional(),
+    solder: decimal.optional(),
+    stencils: decimal.optional(),
+    waveRouter: decimal.optional(),
+    pallet: decimal.optional(),
     evidenceReference: required(2000),
     issuedDate: date.nullable().optional(),
     supplierReceivedOn: date.nullable().optional(),
@@ -294,6 +303,27 @@ async function resolveContract(
     customer,
   });
   return contract.id;
+}
+/** The one packaging company, created on first use if no supplier is marked yet. */
+async function packagingCompany(tx: Tx, user: User) {
+  const marked = await tx.supplier.findFirst({ where: { packagingCompany: true } });
+  if (marked) return marked;
+  const company = await tx.supplier.upsert({
+    where: { name: DEFAULT_PACKAGING_COMPANY },
+    update: { packagingCompany: true },
+    create: {
+      name: DEFAULT_PACKAGING_COMPANY,
+      email: "",
+      commodityCodes: [],
+      eligibility: "ELIGIBLE",
+      evidenceNote: "Added as the team's packaging company. Rename it on the Suppliers page.",
+      packagingCompany: true,
+    },
+  });
+  await audit(tx, user, "PACKAGING_COMPANY_SET", "Supplier", company.id, undefined, {
+    name: company.name,
+  });
+  return company;
 }
 async function assertCategory(tx: Tx, category: string) {
   const { categories } = await loadCatalog(tx, ["categories"]);
@@ -589,6 +619,7 @@ async function execute(
             analysisMethod: "",
             analysisNote: "",
             justificationReference: "",
+            exceptionsNote: "",
           },
         })
       : await tx.bomItem.create({
@@ -985,8 +1016,7 @@ async function execute(
     )
       throw new AppError("That part isn’t a delivered item on any BOM of this proposal.");
     // Every request goes to the one packaging company.
-    const company = await tx.supplier.findFirst({ where: { packagingCompany: true } });
-    if (!company) throw new AppError("A manager needs to choose the packaging company first.");
+    const company = await packagingCompany(tx, user);
     if (company.eligibility !== "ELIGIBLE")
       throw new AppError(`${company.name} isn’t eligible right now. Ask a manager to check it.`);
     const { requestId, expectedVersion, proposalId, partNumber, revision, ...measures } = input;
@@ -1559,6 +1589,7 @@ async function execute(
           .default(""),
         analysisNote: text(4000).default(""),
         justificationReference: text(500).default(""),
+        exceptionsNote: text(2000).default(""),
       })
       .strict()
       .refine(
@@ -1612,6 +1643,7 @@ async function execute(
         analysisMethod: input.analysisMethod,
         analysisNote: input.analysisNote,
         justificationReference: input.justificationReference,
+        exceptionsNote: input.exceptionsNote,
       },
     });
     await refreshProposal(tx, user, bom.proposalId);
@@ -1631,6 +1663,7 @@ async function execute(
         analysisMethod: input.analysisMethod,
         analysisNote: input.analysisNote,
         justificationReference: input.justificationReference,
+        exceptionsNote: input.exceptionsNote,
       },
       input.reason,
     );

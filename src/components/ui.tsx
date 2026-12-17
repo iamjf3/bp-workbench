@@ -145,6 +145,13 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
     ),
     menu: <path d="M3 6h18M3 12h18M3 18h18" />,
     down: <path d="m6 9 6 6 6-6" />,
+    download: (
+      <>
+        <path d="M12 4v11" />
+        <path d="m7 10 5 5 5-5" />
+        <path d="M4 19h16" />
+      </>
+    ),
     chart: (
       <>
         <path d="M3 3v18h18M7 17v-5m5 5V7m5 10V4" />

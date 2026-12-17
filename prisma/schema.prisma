@@ -192,6 +192,8 @@ model BomItem {
   analysisMethod String @default("")
   analysisNote String @default("")
   justificationReference String @default("")
+  // The supplier's exceptions or notes for this line, entered when the source is selected.
+  exceptionsNote String @default("")
   rfqLinks RfqItemBom[]
   @@index([partNumber, revision])
   @@index([bomId,position])
@@ -242,6 +244,17 @@ model Quote {
   packaging Decimal @default(0) @db.Decimal(20,4)
   freight Decimal @default(0) @db.Decimal(20,4)
   otherCharges Decimal @default(0) @db.Decimal(20,4)
+  // Sold in packs: units per pack, and the price of one pack (which then sets the unit price).
+  packQuantity Int?
+  packCost Decimal? @db.Decimal(20,6)
+  // Tariff per unit, and one-time charges that the standard BOM template lists on their own.
+  tariffEach Decimal @default(0) @db.Decimal(20,6)
+  base Decimal @default(0) @db.Decimal(20,4)
+  pcb Decimal @default(0) @db.Decimal(20,4)
+  solder Decimal @default(0) @db.Decimal(20,4)
+  stencils Decimal @default(0) @db.Decimal(20,4)
+  waveRouter Decimal @default(0) @db.Decimal(20,4)
+  pallet Decimal @default(0) @db.Decimal(20,4)
   evidenceReference String
   // receivedAt is when it was entered here; these are the dates on and of the supplier's document.
   issuedDate DateTime? @db.Date

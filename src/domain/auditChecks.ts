@@ -289,24 +289,6 @@ export function runAuditChecks(
           basis: BASIS.sbp,
           ...onBom,
         });
-    if (planApplies && blank(bom.goalMethod))
-      add({
-        check: "B04",
-        severity: plan.planRequired ? "warning" : "info",
-        area: "Small business plan",
-        message: `${bom.number}: describe how the subcontracting goals were set (52.219-9(d)(4)).`,
-        basis: BASIS.sbp,
-        ...onBom,
-      });
-    if (planApplies && blank(bom.sourceMethod))
-      add({
-        check: "B05",
-        severity: plan.planRequired ? "warning" : "info",
-        area: "Small business plan",
-        message: `${bom.number}: describe how small business sources were identified (52.219-9(d)(5)).`,
-        basis: BASIS.sbp,
-        ...onBom,
-      });
 
     // One-time charges counted on every line that uses the same quote.
     const uses = new Map<string, number>();

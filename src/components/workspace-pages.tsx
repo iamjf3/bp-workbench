@@ -8,6 +8,11 @@ import { Badge, EmptyState, Icon, Progress, downloadContent, formatDate, label, 
 import { SmallBusinessPlanPanel } from "./small-business-plan";
 import { AuditExportPanel } from "./audit-export";
 import { PackagingPanel, PackagingSwitch } from "./packaging";
+import { bomWorkbook } from "@/domain/bomExport";
+import { XLSX_TYPE } from "@/domain/xlsx";
+
+const fileSafe = (value: string) =>
+  value.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-|-$/g, "") || "bom";
 
 export function PageHeading({ title, actions }: { title: string; actions?: ReactNode }) {
   return (
@@ -872,6 +877,28 @@ export function ProposalWorkspace(
                         >
                           <Icon name="plus" size={15} />
                           Add line item
+                        </button>
+                        <button
+                          type="button"
+                          className="button secondary compact"
+                          disabled={!bom.items.length}
+                          onClick={() =>
+                            downloadContent(
+                              `${fileSafe(proposal.number)}_${fileSafe(bom.number)}_BOM.xlsx`,
+                              bomWorkbook({
+                                proposal,
+                                bom,
+                                quotes: data.quotes,
+                                suppliers: data.suppliers,
+                                rfqs: data.rfqs,
+                                packaging: data.packaging,
+                              }),
+                              XLSX_TYPE,
+                            )
+                          }
+                        >
+                          <Icon name="download" size={15} />
+                          Download BOM
                         </button>
                         <button
                           type="button"

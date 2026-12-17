@@ -16,6 +16,15 @@ The proposal tracker is part of the workbench, and both use one record per propo
   error 1102).
 - Shorter text throughout: page subtitles, slogans, step lists and long notes were removed or
   cut to one line, the sign-in screen is a single team list, and proposal tabs have short names.
+- Download BOM: an Excel file with a BOM tab in the standard costed-BOM column order (pack
+  columns hidden) and a Planning BOM tab with a cost line and tariff line per top-level
+  assembly, a total, and a quoted / historical / estimate breakdown that includes packaging.
+- Pricing evidence can record pack quantity and pack price, tariff per unit, and base, PCB,
+  solder, stencil, wave/router and pallet charges. Purchases round up to whole packs, and what
+  buying past the need adds shows as excess material. Selecting a source takes exceptions/notes.
+- The small business plan appears only after Generate small business plan, which asks for the
+  total proposal amount. The goal and source narrative fields were removed.
+- Packaging always goes to the one packaging company; it is added automatically the first time.
 - Live updates between open browsers, with edits to different fields combined. Every page, not
   only the tracker, picks up other people's saves within about 15 seconds without Refresh. Pages
   stop checking while hidden or after five minutes without use, which keeps a free database

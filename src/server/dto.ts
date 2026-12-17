@@ -74,6 +74,15 @@ export function quoteDto(value: DbQuote): Quote {
     packaging: value.packaging.toString(),
     freight: value.freight.toString(),
     otherCharges: value.otherCharges.toString(),
+    packQuantity: value.packQuantity,
+    packCost: value.packCost?.toString() ?? null,
+    tariffEach: value.tariffEach.toString(),
+    base: value.base.toString(),
+    pcb: value.pcb.toString(),
+    solder: value.solder.toString(),
+    stencils: value.stencils.toString(),
+    waveRouter: value.waveRouter.toString(),
+    pallet: value.pallet.toString(),
     evidenceReference: value.evidenceReference,
     issuedDate: value.issuedDate && dateOnly(value.issuedDate),
     supplierReceivedOn: value.supplierReceivedOn && dateOnly(value.supplierReceivedOn),
@@ -179,6 +188,7 @@ export function itemDto(
       | "",
     analysisNote: value.analysisNote,
     justificationReference: value.justificationReference,
+    exceptionsNote: value.exceptionsNote,
   };
   const selected = quotes.find((quote) => quote.id === value.selectedQuoteId);
   const valid =

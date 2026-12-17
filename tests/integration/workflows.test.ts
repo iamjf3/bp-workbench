@@ -941,11 +941,19 @@ describe("trusted B&P service workflows", () => {
     await setRequired(true);
     await setRequired(false);
     await setRequired(true);
-    const current =
-      (await db.supplier.findFirst({ where: { packagingCompany: true } }))?.id ?? null;
-    await expect(action(context.analyst, "savePackagingRequest", request)).rejects.toThrow(
-      /packaging company/,
+    // With no packaging company marked, the first request adds one instead of asking for a choice.
+    await db.supplier.updateMany({
+      where: { packagingCompany: true },
+      data: { packagingCompany: false },
+    });
+    const first = await idAction(context.analyst, "savePackagingRequest", request, "requestId");
+    const added = await db.supplier.findFirstOrThrow({ where: { packagingCompany: true } });
+    expect(added.name).toBe("Packaging company");
+    expect((await db.packagingRequest.findUniqueOrThrow({ where: { id: first } })).supplierId).toBe(
+      added.id,
     );
+    await db.packagingRequest.delete({ where: { id: first } });
+    const current = added.id;
     await expect(
       action(context.analyst, "setPackagingCompany", { supplierId, expectedCurrentId: current }),
     ).rejects.toThrow();

@@ -210,7 +210,7 @@ test("real users can intake, structure, source, export and independently complet
   await dialog.getByLabel("Lead time (days)", { exact: true }).fill("21");
   await dialog.getByLabel("Valid through", { exact: true }).fill("2099-12-31");
   await dialog.getByLabel("Range 1 unit price", { exact: true }).fill("10.25");
-  await dialog.getByLabel("NRE charge", { exact: false }).fill("5.00");
+  await dialog.getByLabel("NRE", { exact: true }).fill("5.00");
   await dialog
     .getByLabel(/Controlled evidence reference/)
     .fill("Synthetic test reference, no attachment or external delivery.");

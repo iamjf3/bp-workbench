@@ -6,6 +6,7 @@ import { csvDocument } from "@/domain/export";
 import {
   bomTotals,
   centsText,
+  DEFAULT_PACKAGING_COMPANY,
   distinctQuantities,
   packagingLines,
   packagingTotal,
@@ -88,7 +89,6 @@ export function PackagingPanel({ data, act, proposal }: Props) {
     request: PackagingRequest;
     pushback: boolean;
   } | null>(null);
-  const [choosing, setChoosing] = useState(false);
   // Parts left out of the next export. Everything is included unless unticked.
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const today = new Date().toISOString().slice(0, 10);
@@ -244,23 +244,11 @@ export function PackagingPanel({ data, act, proposal }: Props) {
             <div className="panel-body packaging-company">
               <div>
                 <small>Packaging company</small>
-                <strong>{company?.name ?? "Not chosen yet"}</strong>
+                <strong>{company?.name ?? DEFAULT_PACKAGING_COMPANY}</strong>
                 {company && company.eligibility !== "ELIGIBLE" ? (
                   <Badge tone="amber">Not eligible right now</Badge>
                 ) : null}
               </div>
-              {manager ? (
-                <button
-                  type="button"
-                  className="button secondary compact"
-                  disabled={busy}
-                  onClick={() => setChoosing(true)}
-                >
-                  {company ? "Change" : "Choose company"}
-                </button>
-              ) : !company ? (
-                <small className="muted">Ask a manager to choose the packaging company.</small>
-              ) : null}
             </div>
             <div className="panel-body packaging-table">
               <table className="data-table">
@@ -509,9 +497,6 @@ export function PackagingPanel({ data, act, proposal }: Props) {
           pushback={following.pushback}
           onClose={() => setFollowing(null)}
         />
-      ) : null}
-      {choosing ? (
-        <PackagingCompanyDialog data={data} act={act} onClose={() => setChoosing(false)} />
       ) : null}
       {pricing ? (
         <PackagingPriceDialog
@@ -964,57 +949,6 @@ function PackagingPriceDialog({
             ? ` Recorded: ${money(packagingTotal(first.quantity, first.unitPrice, request.setupCharge ?? "0"), request.currency ?? "USD")} at ${Number(first.quantity).toLocaleString("en-US")} including setup.`
             : ""}
         </p>
-      </FormShell>
-    </Dialog>
-  );
-}
-
-/** A manager picks the one company packaging is quoted with. */
-function PackagingCompanyDialog({
-  data,
-  act,
-  onClose,
-}: {
-  data: Workspace;
-  act: Act;
-  onClose: () => void;
-}) {
-  const current = data.suppliers.find((row) => row.packagingCompany);
-  // The company the dialog opened with, so a change someone else made meanwhile is a conflict.
-  const [opened] = useState(current?.id ?? null);
-  const { busy, error, submit } = useSubmit(act, onClose);
-  const eligible = data.suppliers.filter((row) => row.eligibility === "ELIGIBLE");
-  function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const supplierId = String(new FormData(event.currentTarget).get("supplierId") || "");
-    void submit("setPackagingCompany", { supplierId, expectedCurrentId: opened });
-  }
-  return (
-    <Dialog
-      title="Packaging company"
-      description="Every packaging request is quoted with this one company."
-      onClose={onClose}
-      busy={busy}
-    >
-      <FormShell error={error} busy={busy} label="Save company" onSubmit={save} onClose={onClose}>
-        <Field label="Company" hint="Only eligible suppliers can be chosen.">
-          <select name="supplierId" defaultValue={current?.id ?? ""} required>
-            <option value="" disabled>
-              Choose a supplier
-            </option>
-            {eligible.map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        {current ? (
-          <div className="notice info">
-            Requests not yet priced move to the new company and need exporting again. Recorded
-            prices stay with {current.name}.
-          </div>
-        ) : null}
       </FormShell>
     </Dialog>
   );
