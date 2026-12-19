@@ -35,6 +35,7 @@ const KEYS: Record<Collection, "id" | "version" | null> = {
   proposals: "id",
   tasks: "id",
   agreements: "id",
+  sources: "id",
   scoringVersions: "version",
   settings: null,
   meta: null,

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { LTA_TRACKER } from '../domain/columns';
 import { diffDays, fmtDate, todayISO } from '../domain/dates';
 import { goalTarget } from '../domain/goals';
-import { countsTowardGoal, fromEmployee, goalScale, isLink, LTA_ROLES, LTA_STATUS_LABEL, ltaStatus, parsePartNumbers, personKey, personName, roleOf, TERM_PRESETS, termEnd, type LtaStatus } from '../domain/lta';
+import { agreementIssues, fromEmployee, goalChecked, goalScale, isLink, isLongTerm, LTA_ROLES, LTA_STATUS_LABEL, ltaStatus, MIN_TERM_MONTHS, parsePartNumbers, personKey, personName, presetLabel, roleOf, TERM_PRESETS, termEndMonths, termLabel, type LtaStatus } from '../domain/lta';
 import type { Agreement, CustomValue, Employee, LtaPerson, LtaRole } from '../domain/types';
 import { useLookups, useLtaGoal } from '../state/hooks';
 import { store, useData, useStore, useToday } from '../state/store';
@@ -10,7 +10,7 @@ import { toast } from '../state/ui';
 import { columnsFor, CustomFieldInput } from './CustomColumns';
 import { askDelete } from './DeleteDialog';
 import { IconCopy, IconExternal, IconPlus, IconTrash } from './icons';
-import { Avatar, Button, Checkbox, Field, Modal, Select, cx } from './primitives';
+import { Avatar, Button, Checkbox, Field, Modal, Select, Toggle, cx } from './primitives';
 import { DateInput } from './ProposalDrawer';
 
 const OTHERS_COLOR = '#7B8490';
@@ -70,6 +70,24 @@ export function LtaStatusPill({ a, size }: { a: Agreement; size?: 'sm' }) {
 
 export const STATUS_TONE: Record<LtaStatus, string> = { active: 'var(--good)', expiring: 'var(--warn)', expired: 'var(--bad)' };
 export { LTA_STATUS_LABEL };
+
+/** Marks an LTA. `manual` when it's under 12 months and was marked by hand. */
+export function LtaBadge({ manual }: { manual?: boolean }) {
+  return (
+    <span className={cx('lta-badge', manual && 'is-manual')} title={manual ? 'Marked as an LTA' : '12+ month term'}>
+      LTA
+    </span>
+  );
+}
+
+/** Shown on older records shorter than a price agreement may be. */
+export function ShortTermChip() {
+  return (
+    <span className="sample-chip short-term-chip" title={`Price agreements run at least ${MIN_TERM_MONTHS} months`}>
+      Under {MIN_TERM_MONTHS} mo
+    </span>
+  );
+}
 
 /** Shown on LTAs that are tracked but don't count toward the yearly goal. */
 export function OffGoalChip() {
@@ -134,7 +152,7 @@ export function FileRef({ value, compact }: { value: string; compact?: boolean }
         e.stopPropagation();
         navigator.clipboard?.writeText(value).then(
           () => toast('Path copied', { tone: 'success' }),
-          () => toast('Could not copy. Select the path in the LTA to copy it.', { tone: 'error' }),
+          () => toast('Could not copy. Open the agreement to copy the path.', { tone: 'error' }),
         );
       }}
     >
@@ -234,7 +252,13 @@ export function PersonPicker({ value, onChange, single, exclude = [], label }: {
 }
 
 
-/** Add (agreement = null) or edit an LTA. */
+/** The person using the tracker, if they are on the team. */
+export function fromMe(team: Employee[]): LtaPerson | null {
+  const me = team.find((e) => e.displayName === store.actor());
+  return me ? fromEmployee(me) : null;
+}
+
+/** Add (agreement = null) or edit a price agreement. */
 export function LtaEditor({ open, agreement, onClose }: { open: boolean; agreement: Agreement | null; onClose: () => void }) {
   const live = useStore((s) => s.live !== 'local');
   const L = useLookups();
@@ -246,6 +270,9 @@ export function LtaEditor({ open, agreement, onClose }: { open: boolean; agreeme
   const [expires, setExpires] = useState<string | null>(null);
   const [fileRef, setFileRef] = useState('');
   const [notes, setNotes] = useState('');
+  const [program, setProgram] = useState('');
+  /** The hand-set LTA flag. A 12+ month term is an LTA whatever it says. */
+  const [manualLta, setManualLta] = useState(false);
   const [inGoal, setInGoal] = useState(true);
   const ltaGoal = useLtaGoal();
   const [custom, setCustom] = useState<Record<string, CustomValue>>({});
@@ -256,6 +283,7 @@ export function LtaEditor({ open, agreement, onClose }: { open: boolean; agreeme
   const opened = useRef<Agreement | null>(null);
   const suppliers = useData((d) => d.agreements);
   const supplierList = useMemo(() => [...new Set(suppliers.map((a) => a.supplier))].sort(), [suppliers]);
+  const programList = useMemo(() => [...new Set(suppliers.map((a) => a.program?.trim()).filter(Boolean) as string[])].sort(), [suppliers]);
 
   useEffect(() => {
     if (!open) return;
@@ -269,8 +297,10 @@ export function LtaEditor({ open, agreement, onClose }: { open: boolean; agreeme
     setExpires(agreement?.expiresDate ?? null);
     setFileRef(agreement?.fileRef ?? '');
     setNotes(agreement?.notes ?? '');
+    setProgram(agreement?.program ?? '');
+    setManualLta(agreement?.lta === true);
     setCustom(agreement?.custom ?? {});
-    setInGoal(agreement ? countsTowardGoal(agreement) : true);
+    setInGoal(agreement ? goalChecked(agreement) : true);
     setTried(false);
     // Reset only when the dialog opens or switches record.
   }, [open, agreement?.id]);
@@ -278,23 +308,21 @@ export function LtaEditor({ open, agreement, onClose }: { open: boolean; agreeme
   const partList = parsePartNumbers(parts);
   const today = todayISO();
   const goalYear = Number((signed ?? today).slice(0, 4));
-  const issues = [
-    !supplier.trim() && 'Add the supplier.',
-    !partList.length && 'Add at least one part number.',
-    !owner.length && 'Choose who owns this LTA.',
-    !signed && 'Add the date the agreement was made.',
-    signed && expires && expires < signed && 'The expiration date is before the date it was made.',
-  ].filter(Boolean) as string[];
+  const longTerm = !!signed && isLongTerm({ signedDate: signed, expiresDate: expires });
+  const lta = longTerm || manualLta;
+  // Older records shorter than 6 months can still be saved as long as their dates stay the same.
+  const termChanged = !agreement || agreement.signedDate !== signed || agreement.expiresDate !== expires;
+  const issues = agreementIssues({ supplier, partNumbers: partList, owner: owner[0], signedDate: signed, expiresDate: expires }, termChanged);
 
   const save = () => {
     setTried(true);
     if (issues.length) return;
-    const saved = store.saveAgreement({ id: agreement?.id, supplier, partNumbers: partList, owner: owner[0], collaborators: collabs, signedDate: signed!, countsTowardGoal: inGoal, expiresDate: expires, fileRef, notes, custom }, opened.current);
+    const saved = store.saveAgreement({ id: agreement?.id, supplier, partNumbers: partList, owner: owner[0], collaborators: collabs, signedDate: signed!, countsTowardGoal: inGoal, expiresDate: expires, lta: manualLta, program, fileRef, notes, custom }, opened.current);
     if (!saved) {
-      toast(`The ${agreement!.supplier} LTA was removed by someone else, so it wasn’t saved.`, { tone: 'error' });
+      toast(`The ${agreement!.supplier} agreement was removed by someone else, so it wasn’t saved.`, { tone: 'error' });
       return;
     }
-    toast(agreement ? 'LTA updated' : `${supplier.trim()} LTA added`, { tone: 'success' });
+    toast(agreement ? 'Agreement updated' : `${supplier.trim()} agreement added`, { tone: 'success' });
     onClose();
   };
 
@@ -303,17 +331,17 @@ export function LtaEditor({ open, agreement, onClose }: { open: boolean; agreeme
       open={open}
       onClose={onClose}
       width={720}
-      title={agreement ? 'Edit long-term agreement' : 'New long-term agreement'}
+      title={agreement ? 'Edit price agreement' : 'New price agreement'}
       footer={
         <>
           {agreement && (
             <Button variant="ghost" className="btn-danger-text foot-left" icon={<IconTrash size={16} />} onClick={() => { onClose(); askDelete('agreements', [agreement.id]); }}>
-              Delete LTA
+              Delete
             </Button>
           )}
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" onClick={save}>
-            {agreement ? 'Save' : 'Add LTA'}
+            {agreement ? 'Save' : 'Add agreement'}
           </Button>
         </>
       }
@@ -331,33 +359,32 @@ export function LtaEditor({ open, agreement, onClose }: { open: boolean; agreeme
           <Field label="Part numbers" required hint={partList.length > 1 ? `${partList.length} part numbers` : 'One per line, or separated by commas.'}>
             <textarea className={cx('input mono', tried && !partList.length && 'is-invalid')} rows={2} value={parts} maxLength={4000} placeholder="e.g. SYN-12345-01" onChange={(e) => setParts(e.target.value)} />
           </Field>
+          <Field label="Program">
+            <input className="input" value={program} maxLength={120} list="lta-programs" placeholder="Program it supports" onChange={(e) => setProgram(e.target.value)} />
+            <datalist id="lta-programs">
+              {programList.map((p) => (
+                <option key={p} value={p} />
+              ))}
+            </datalist>
+          </Field>
         </div>
-        <Field label="Owner" group required hint="Who this LTA is credited to. A teammate, Supply Chain PM, buyer or anyone else.">
+        <Field label="Owner" group required hint="A teammate, Supply Chain PM, buyer or anyone else.">
           <PersonPicker label="Owner" single value={owner} onChange={(v) => { setOwner(v); setCollabs((c) => c.filter((x) => !v.some((o) => personKey(o) === personKey(x)))); }} />
         </Field>
         <Field label="Collaborators" group hint="Optional. Shown on their individual analytics as collaborations.">
           <PersonPicker label="Collaborators" value={collabs} exclude={owner} onChange={setCollabs} />
         </Field>
-        <label className={cx('goal-check', !inGoal && 'is-off')}>
-          <Checkbox checked={inGoal} onChange={setInGoal} label="Counts toward our goal" />
-          <span>
-            <b>
-              Counts toward our {goalYear} goal of {goalTarget(ltaGoal, goalYear)}
-            </b>
-            <span className="field-hint">{goalHint(inGoal, owner[0], L.empById)}</span>
-          </span>
-        </label>
         <div className="form-grid">
-          <Field label="Date made" required hint={signed && signed > today ? 'This date is in the future.' : inGoal ? 'Counts toward the goal for that year.' : 'The date on the agreement.'}>
-            <DateInput value={signed} label="Date made" onChange={setSigned} />
+          <Field label="Received" required hint={signed && signed > today ? 'This date is in the future.' : 'The term starts here.'}>
+            <DateInput value={signed} label="Received" onChange={setSigned} />
           </Field>
-          <Field label="Expiration date" hint={expires ? ltaHint(expires, today) : 'Optional. Leave empty if it has no end date.'}>
+          <Field label="Expiration date" hint={expires ? `${termLabel({ signedDate: signed ?? today, expiresDate: expires })} · ${ltaHint(expires, today)}` : 'Leave empty if it has no end date.'}>
             <div className="lta-expiry">
               <DateInput value={expires} label="Expiration date" min={signed} onChange={setExpires} />
-              <div className="lta-terms" role="group" aria-label="Set term from the date made">
-                {TERM_PRESETS.map((y) => (
-                  <button key={y} type="button" className="chip-btn" disabled={!signed} onClick={() => signed && setExpires(termEnd(signed, y))}>
-                    {y} yr
+              <div className="lta-terms" role="group" aria-label="Set term from the received date">
+                {TERM_PRESETS.map((m) => (
+                  <button key={m} type="button" className="chip-btn" disabled={!signed} onClick={() => signed && setExpires(termEndMonths(signed, m))}>
+                    {presetLabel(m)}
                   </button>
                 ))}
                 {expires && (
@@ -369,9 +396,24 @@ export function LtaEditor({ open, agreement, onClose }: { open: boolean; agreeme
             </div>
           </Field>
         </div>
+        <div className={cx('lta-toggle-row', !lta && 'is-off')}>
+          <Toggle checked={lta} disabled={longTerm} onChange={setManualLta} label="LTA" />
+          <span className="field-hint">{longTerm ? '12+ month term' : 'Under 12 months. Turn on to count it as an LTA.'}</span>
+        </div>
+        {lta && (
+          <label className={cx('goal-check', !inGoal && 'is-off')}>
+            <Checkbox checked={inGoal} onChange={setInGoal} label="Counts toward our goal" />
+            <span>
+              <b>
+                Counts toward our {goalYear} goal of {goalTarget(ltaGoal, goalYear)}
+              </b>
+              <span className="field-hint">{goalHint(inGoal, owner[0], L.empById)}</span>
+            </span>
+          </label>
+        )}
         <Field
           label="Where the agreement is saved"
-          hint={`A link or folder path. Only the location is kept here; the file is never uploaded.${live ? ' Everyone with the site link can see it.' : ''}`}
+          hint={`A link or folder path. The file itself is never uploaded.${live ? ' Everyone with the site link can see it.' : ''}`}
         >
           <input className="input" value={fileRef} maxLength={600} placeholder="https://… or S:\Supply Chain\LTAs\…" onChange={(e) => setFileRef(e.target.value)} />
         </Field>
@@ -400,10 +442,10 @@ export function LtaEditor({ open, agreement, onClose }: { open: boolean; agreeme
 }
 
 function goalHint(inGoal: boolean, owner: LtaPerson | undefined, empById: Map<string, Employee>) {
-  if (!inGoal) return 'Still tracked with its dates and expiration, but left out of the goal.';
+  if (!inGoal) return 'Still tracked, but left out of the goal.';
   const role = owner && roleOf(owner);
   if (role && role.id !== 'scpm') return `${personName(owner, empById)} is ${role.id === 'buyer' ? 'a buyer' : 'not on the team'}. Uncheck this if the LTA isn’t one of ours.`;
-  return 'Uncheck it for LTAs made by a buyer or anyone else that aren’t directly ours.';
+  return 'Uncheck it for LTAs made by a buyer or anyone else.';
 }
 
 function ltaHint(expires: string, today: string) {

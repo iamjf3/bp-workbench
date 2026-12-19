@@ -25,6 +25,7 @@ import { useLookups } from '../state/hooks';
 import { store, uid, useData } from '../state/store';
 import { toast } from '../state/ui';
 import { typeLabel } from './CustomColumns';
+import { readWorkbook, type Sheet } from './readSheet';
 import { IconDownload, IconUpload } from './icons';
 import { Button, Checkbox, Modal, Select, cx, type Option } from './primitives';
 
@@ -34,22 +35,6 @@ export function downloadTemplate(cat: CategoryId, name: string) {
   const columns = resolveColumns(trackerSpecs(cat, categories.find((c) => c.id === cat), settings.customColumns), store.columnLayout(cat));
   // Hidden columns stay in, except the optional extras nobody turned on.
   downloadText(`bp-tracker-template-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`, toCSV([templateHeaders(columns.filter((c) => c.visible || !c.optional))]));
-}
-
-type Sheet = { name: string; rows: string[][] };
-
-/** Excel cells → text the importer understands. Dates become YYYY-MM-DD. */
-function cellText(v: unknown): string {
-  if (v == null) return '';
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? '' : v.toISOString().slice(0, 10);
-  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
-  return String(v);
-}
-
-async function readWorkbook(f: File): Promise<Sheet[]> {
-  const { default: readExcelFile } = await import('read-excel-file/browser');
-  const sheets = await readExcelFile(f);
-  return sheets.map((s) => ({ name: s.sheet, rows: s.data.map((r) => r.map(cellText)) })).filter((s) => s.rows.some((r) => r.some((c) => c.trim())));
 }
 
 /** What happens to data a file doesn't have. */

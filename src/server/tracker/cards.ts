@@ -272,6 +272,8 @@ export async function linkAgreement(
     collaborators: [],
     signedDate: quote.signedDate ?? dateOnly(new Date()),
     expiresDate: quote.validThrough,
+    // A price recorded as an LTA makes one, whatever its term.
+    lta: true,
     ...(quote.countsTowardGoal === false ? { countsTowardGoal: false } : {}),
     fileRef: quote.evidenceReference,
     notes: `Agreement price ${quote.quoteNumber}`,

@@ -73,6 +73,14 @@ const PATCHES = {
       `import { Overview } from './pages/Overview';\nimport { TrackerToolbar } from '../tracker-toolbar';`,
     ],
   ],
+  // The individual overview starts with the person signed in.
+  "pages/Overview.tsx": [
+    [`useData, useLocalUser, useRows, useToday`, `useData, useRows, useToday`],
+    [
+      `  const localUser = useLocalUser();\n  const me = L.activeEmployees.find((e) => e.displayName === localUser)?.id;`,
+      `  const me = defaultOwner();`,
+    ],
+  ],
   "ui/primitives.tsx": [
     [`createPortal(children, document.body)`, `createPortal(children, portalHost())`],
   ],
@@ -161,9 +169,14 @@ const PATCHES = {
       `<header className="drawer-head">\n        <div className="drawer-title-row">`,
       `<header className="drawer-head">\n        <WorkbenchRow proposalId={p.id} />\n        <div className="drawer-title-row">`,
     ],
+  ],
+  // The server's rules for what may be deleted (see bridge/workbench).
+  "ui/DeleteDialog.tsx": [
+    [/\/\*\* Why a record can't be deleted[^\n]*\nconst whyNotDelete = [^\n]*\n\n/, ""],
+    [`import type { ActionTask, Agreement, AltSource, Proposal } from '../domain/types';\n`, ""],
     [
-      `This removes the proposal, its notes and activity from this browser’s demonstration data.`,
-      `This removes the proposal, its notes and activity for everyone. A proposal with BOMs can’t be deleted.`,
+      `removed from the tracker, the action board and analytics`,
+      `removed from the tracker, the action board, analytics and the workbench’s proposal pages`,
     ],
   ],
   // New work starts with the person signed in. Analysts can't give a proposal to a teammate.
@@ -224,6 +237,9 @@ const IMPORTS = [
   [/<WorkbenchRow\b/, "WorkbenchRow", "workbench-row"],
   [/<AboutWorkbench\b/, "AboutWorkbench", "about-workbench"],
   [/\bUNASSIGNED_ID\b/, "UNASSIGNED_ID", "bridge/protocol"],
+  [/\bwhyNotDelete\(/, "whyNotDelete", "bridge/workbench"],
+  // Files that already import it through possibleOwners above are left alone.
+  [/^(?![\s\S]*\bpossibleOwners\()[\s\S]*\bdefaultOwner\(\)/, "defaultOwner", "bridge/workbench"],
 ];
 const SKIP = new Set([
   "main.tsx",

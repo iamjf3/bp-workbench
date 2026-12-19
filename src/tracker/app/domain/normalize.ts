@@ -58,5 +58,5 @@ export function normalizeAgreement(a: Agreement): Agreement {
 }
 
 export function normalizeData(data: AppData): AppData {
-  return { ...data, tasks: data.tasks ?? [], agreements: (data.agreements ?? []).map(normalizeAgreement), settings: normalizeSettings(data.settings), proposals: data.proposals.map(normalizeProposal) };
+  return { ...data, tasks: data.tasks ?? [], agreements: (data.agreements ?? []).map(normalizeAgreement), sources: data.sources ?? [], settings: normalizeSettings(data.settings), proposals: data.proposals.map(normalizeProposal) };
 }

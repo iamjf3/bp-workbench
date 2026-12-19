@@ -1,15 +1,15 @@
 import type { ReactNode } from 'react';
 import type { TrackerColumn } from '../../domain/columns';
 import { fmtDate } from '../../domain/dates';
-import { countsTowardGoal, personName, roleOf, type LtaStatus } from '../../domain/lta';
+import { countsTowardGoal, goalChecked, isLongTerm, isLta, personName, roleOf, termLabel, termMonths, underMinimum, type LtaStatus } from '../../domain/lta';
 import type { Agreement } from '../../domain/types';
 import type { Lookups } from '../../state/hooks';
 import { customCsvValue, customSortValue, formatCustom } from '../../ui/CustomColumns';
-import { FileRef, LtaStatusPill, OffGoalChip, PeopleStack, PersonName } from '../../ui/LtaParts';
+import { FileRef, LtaBadge, LtaStatusPill, OffGoalChip, PeopleStack, PersonName, ShortTermChip } from '../../ui/LtaParts';
 import { CUSTOM_WIDTH, customAlign } from '../tracker/columnView';
 
 /**
- * How each LTA column looks, sorts and exports. Names, order and visibility come from
+ * How each price agreement column looks, sorts and exports. Names, order and visibility come from
  * domain/columns; a new standard column needs an entry there and one here.
  */
 
@@ -41,7 +41,8 @@ const VIEWS: Record<string, View> = {
     cell: (a) => (
       <span className="lta-supplier">
         <b>{a.supplier}</b>
-        {!countsTowardGoal(a) && <OffGoalChip />}
+        {underMinimum(a) && <ShortTermChip />}
+        {isLta(a) && !goalChecked(a) && <OffGoalChip />}
         {a.source === 'seed' && <span className="sample-chip">Sample</span>}
       </span>
     ),
@@ -49,6 +50,8 @@ const VIEWS: Record<string, View> = {
     csv: (a) => a.supplier,
   },
   parts: { width: 180, cell: (a) => <PartList parts={a.partNumbers} />, sort: (a) => a.partNumbers[0] ?? null, csv: (a) => a.partNumbers.join('; ') },
+  program: { width: 140, title: (a) => a.program ?? '', cell: (a) => a.program || <span className="blank">—</span>, sort: (a) => a.program?.toLowerCase() || null, csv: (a) => a.program ?? '' },
+  lta: { width: 96, cell: (a) => (isLta(a) ? <LtaBadge manual={!isLongTerm(a)} /> : <span className="blank">—</span>), sort: (a) => (isLta(a) ? (isLongTerm(a) ? 2 : 1) : 0), csv: (a) => (isLta(a) ? 'Yes' : 'No') },
   owner: {
     width: 140,
     title: (a, L) => personName(a.owner, L.empById),
@@ -70,6 +73,7 @@ const VIEWS: Record<string, View> = {
     sort: (a) => a.expiresDate,
     csv: (a) => a.expiresDate ?? '',
   },
+  term: { width: 110, cell: (a) => termLabel(a), sort: (a) => termMonths(a) ?? 1e6, csv: (a) => termLabel(a) },
   file: { width: 170, cell: (a) => <FileRef value={a.fileRef} />, sort: (a) => a.fileRef.toLowerCase() || null, csv: (a) => a.fileRef },
   notes: { width: 168, className: 'muted', title: (a) => a.notes, cell: (a) => a.notes || '—', csv: (a) => a.notes },
   ownerRole: { width: 160, cell: ownerRole, sort: ownerRole, csv: ownerRole },

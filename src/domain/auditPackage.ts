@@ -3,6 +3,7 @@ import { ANALYSIS_METHODS, SOURCING_BASES, type Quote } from "../shared/contract
 import {
   AUDIT_RULES,
   READINESS_TEXT,
+  SEVERITY_TEXT,
   comparableQuotes,
   quoteIndex,
   readiness,
@@ -863,6 +864,7 @@ export async function buildAuditPackage(
 
   // 00 Index
   const idx = folder(0);
+  const counts = `${state.blockers} blockers, ${state.warnings} questions, ${state.info} notes`;
   const areaCounts = [...new Set(findings.map((finding) => finding.area))].map((area) => [
     area,
     findings.filter((row) => row.area === area && row.severity === "blocker").length,
@@ -871,7 +873,7 @@ export async function buildAuditPackage(
   ]);
   const findingRows = (rows: Finding[]) =>
     rows.map((row) => [
-      row.severity.toUpperCase(),
+      SEVERITY_TEXT[row.severity],
       row.check,
       row.area,
       row.bom ?? "",
@@ -896,8 +898,9 @@ export async function buildAuditPackage(
     htmlPage(
       `${proposal.number} readiness checklist`,
       `<h1>Readiness checklist</h1><p><span class="state">${esc(READINESS_TEXT[state.state])}</span></p>
-<p>${state.blockers} blockers, ${state.warnings} warnings, ${state.info} notes. Pricing checked as of ${esc(proposal.pricingAsOf ?? `${day} (snapshot date: no pricing date set)`)}.</p>
-<h2>By area</h2>${table(["Area", "Blockers", "Warnings", "Notes"], areaCounts)}
+<p>${counts}. Pricing checked as of ${esc(proposal.pricingAsOf ?? `${day} (snapshot date: no pricing date set)`)}.</p>
+<p class="muted">Blockers are what the submission needs. Questions are what an evaluator may ask. Notes include award-time items.</p>
+<h2>By area</h2>${table(["Area", "Blockers", "Questions", "Notes"], areaCounts)}
 <h2>Findings</h2>${table(["Severity", "Check", "Area", "BOM", "Line", "Part", "Finding", "Basis"], findingRows(findings.slice(0, shown)))}
 ${findings.length > shown ? `<p class="muted">The first ${shown} of ${findings.length} findings are shown. All of them are in 03_FINDINGS.csv.</p>` : ""}
 <p class="muted">A passed check means the record is present and consistent. Whether the reasoning in it is adequate is for the reviewer and the auditor to judge.</p>`,
@@ -907,7 +910,7 @@ ${findings.length > shown ? `<p class="muted">The first ${shown} of ${findings.l
     `AUDIT PACKAGE: ${proposal.number} ${proposal.name}`,
     `Made ${stamp} by ${snapshot.generatedBy.name} (${snapshot.generatedBy.role.toLowerCase()}).`,
     `Proposal version ${proposal.version}. ${snapshot.boms.map((bom) => `${bom.number} version ${bom.version}`).join(", ") || "No BOMs"}.`,
-    `Readiness: ${READINESS_TEXT[state.state]} (${state.blockers} blockers, ${state.warnings} warnings, ${state.info} notes).`,
+    `Readiness: ${READINESS_TEXT[state.state]} (${counts}).`,
     "",
     "WHAT THIS IS",
     "The proposal's pricing records from the B&P Workbench, organized in the order an auditor usually asks for them.",
@@ -936,7 +939,7 @@ ${findings.length > shown ? `<p class="muted">The first ${shown} of ${findings.l
     htmlPage(
       `${proposal.number} audit package`,
       `<h1>${esc(proposal.number)} audit package</h1><p class="muted">Made ${esc(stamp)} by ${esc(snapshot.generatedBy.name)}. ${snapshot.scope === "COMPLETE" ? "Complete change history." : "Working package: change history limited to the preparer's own actions."}</p>
-<p><span class="state">${esc(READINESS_TEXT[state.state])}</span> ${state.blockers} blockers, ${state.warnings} warnings, ${state.info} notes.</p>
+<p><span class="state">${esc(READINESS_TEXT[state.state])}</span> ${counts}.</p>
 <h2>Folders</h2>${table(
         ["Folder", "What is in it", "Files"],
         PACKAGE_FOLDERS.map(([name, text]) => [

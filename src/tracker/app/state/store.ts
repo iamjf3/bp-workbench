@@ -10,6 +10,7 @@ import { computeComplexity, emptyComplexity, mergeScored, snapshotFrom, validate
 import type {
   ActionTask,
   Agreement,
+  AltSource,
   LtaPerson,
   Activity,
   ActivityType,
@@ -38,6 +39,7 @@ import type {
 import { CRITERION_IDS } from '../domain/types';
 import { parsePartNumbers, people, personKey, roleOf } from '../domain/lta';
 import type { Collection, DataRepository, LiveStatus, RemoteOp } from '../data/repository';
+import type { AgreementInput, SourceInput } from '../domain/sheetImport';
 
 /**
  * Single source of truth. Every page reads from and writes to this store; there are no
@@ -110,7 +112,6 @@ function customSummary(col: CustomColumn, v: CustomValue): string {
   return `${col.name} set to ${v}`;
 }
 
-type AgreementInput = Omit<Agreement, 'id' | 'createdAt' | 'updatedAt' | 'createdBy' | 'source'>;
 type BoardItem = { kind: 'proposal'; item: Proposal } | { kind: 'task'; item: ActionTask };
 /** A record before and after an action; null when it didn't exist. */
 type Change<T> = { before: T | null; after: T | null };
@@ -150,7 +151,7 @@ type Listener = () => void;
 
 function emptyData(): AppData {
   return {
-    employees: [], categories: [], tags: [], proposals: [], tasks: [], agreements: [],
+    employees: [], categories: [], tags: [], proposals: [], tasks: [], agreements: [], sources: [],
     scoringVersions: [defaultScoringConfig(now())],
     settings: { ...DEFAULT_SETTINGS },
     meta: { schemaVersion: SCHEMA_VERSION, seededAt: now(), seedAnchor: todayISO(), seed: 0 },
@@ -1136,6 +1137,8 @@ export class Store {
       signedDate: input.signedDate,
       countsTowardGoal: input.countsTowardGoal ?? true,
       expiresDate: input.expiresDate || null,
+      ...(input.lta && { lta: true }),
+      ...(input.program?.trim() && { program: input.program.trim() }),
       fileRef: input.fileRef.trim(),
       notes: input.notes.trim(),
       ...(Object.keys(custom).length > 0 && { custom }),
@@ -1173,6 +1176,58 @@ export class Store {
     const have = new Set(this.state.data.agreements.map((a) => a.id));
     const back = list.filter((a) => !have.has(a.id));
     if (back.length) this.commit({ agreements: [...this.state.data.agreements, ...back] });
+  }
+
+  /** Add reviewed spreadsheet rows, each the same way as one entered by hand. Returns their ids. */
+  importAgreements(list: AgreementInput[]): string[] {
+    return list.map((a) => this.saveAgreement({ ...a, id: undefined }));
+  }
+
+  /* ───────────── alternate sources ───────────── */
+
+  get sources(): AltSource[] {
+    return this.state.data.sources;
+  }
+
+  /** Add (no id) or change (id) an alternate source. Who added it is filled in. Null when it no longer exists. */
+  saveSource(input: SourceInput & { id?: string }, opened?: AltSource | null): string | null {
+    const list = this.state.data.sources;
+    const prev = input.id ? list.find((s) => s.id === input.id) : undefined;
+    if (input.id && !prev) return null;
+    const at = now();
+    const rec: AltSource = {
+      id: prev?.id ?? uid('src'),
+      partNumber: input.partNumber.trim().replace(/\s+/g, ' '),
+      supplier: input.supplier.trim().replace(/\s+/g, ' '),
+      addedDate: input.addedDate,
+      addedBy: prev?.addedBy ?? this.actor(),
+      notes: input.notes.trim(),
+      createdAt: prev?.createdAt ?? at,
+      updatedAt: at,
+      source: prev?.source ?? 'user',
+    };
+    const saved = prev && opened ? { ...merge3(opened, rec, prev), updatedAt: at } : rec;
+    this.commit({ sources: prev ? list.map((s) => (s.id === rec.id ? saved : s)) : [...list, rec] });
+    return rec.id;
+  }
+
+  /** Add reviewed spreadsheet rows. Returns their ids. */
+  importSources(list: SourceInput[]): string[] {
+    return list.map((s) => this.saveSource(s)!);
+  }
+
+  /** Remove alternate sources for everyone. Returns them for Undo. */
+  removeSources(ids: string[]): AltSource[] {
+    const set = new Set(ids);
+    const gone = this.state.data.sources.filter((s) => set.has(s.id));
+    if (gone.length) this.commit({ sources: this.state.data.sources.filter((s) => !set.has(s.id)) });
+    return gone;
+  }
+
+  restoreSources(list: AltSource[]) {
+    const have = new Set(this.state.data.sources.map((s) => s.id));
+    const back = list.filter((s) => !have.has(s.id));
+    if (back.length) this.commit({ sources: [...this.state.data.sources, ...back] });
   }
 
   /* ───────────── custom columns ───────────── */
@@ -1283,6 +1338,8 @@ export class Store {
     if (!data.settings?.updateNotes) data = { ...data, settings: { ...data.settings, updateNotes: this.updateNotes } };
     // Backups made before LTAs existed keep the LTAs already here (and don't bring samples back).
     if (!data.agreements) data = { ...data, agreements: this.state.data.agreements, meta: { ...data.meta, ltaSamples: true } };
+    // Backups made before alternate sources existed keep the ones already here.
+    if (!data.sources) data = { ...data, sources: this.state.data.sources };
     await this.swap({ ...normalizeData(data), meta: { ...data.meta, schemaVersion: SCHEMA_VERSION } });
   }
 

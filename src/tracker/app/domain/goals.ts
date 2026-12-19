@@ -26,7 +26,7 @@ export interface MetricInfo {
 }
 
 export const GOAL_METRICS: Record<GoalMetric, MetricInfo> = {
-  ltas: { label: 'LTAs made', hint: 'Long-term agreements made in the year that count toward the goal.', kind: 'count', unit: 'LTAs', better: 'up', byCategory: false, max: 9999 },
+  ltas: { label: 'LTAs received', hint: 'LTAs (12+ month price agreements, or marked as LTAs) received in the year that count toward the goal.', kind: 'count', unit: 'LTAs', better: 'up', byCategory: false, max: 9999 },
   completed: { label: 'Completed proposals', hint: 'Proposals completed in the year, refreshes included.', kind: 'count', unit: 'proposals', better: 'up', byCategory: true, max: 99999 },
   refreshes: { label: 'Completed refreshes', hint: 'Refreshes completed in the year.', kind: 'count', unit: 'refreshes', better: 'up', byCategory: true, max: 99999 },
   onTime: { label: 'On-time delivery', hint: 'Share of completed proposals delivered on time.', kind: 'percent', unit: '%', better: 'up', byCategory: true, max: 100 },

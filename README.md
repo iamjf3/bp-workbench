@@ -34,11 +34,19 @@ internal user with a reference; it is not automatically supplier-confirmed.
 File uploads/ingestion are disabled until approved storage, scanning and retention
 are implemented. Do not work around this by putting files in `public/`.
 
+## Navigation
+
+- **Work** includes Overview, Proposals & BOMs, Proposal Tracker, Action Item Board and Analytics.
+  Switch between Team and Individual on Overview.
+- **Sourcing** includes RFQs, Pricing and Suppliers. Pricing has tabs for Quotes & prices and
+  Price agreements. Open Suppliers to switch between the supplier list and Alternate sources.
+- **Manage** includes Configuration for everyone and People & roles for managers.
+
+Open Inbox from the header and About from the tracker footer.
+
 ## One record for every proposal
 
-The workbench includes the whole B&P proposal tracker: Overview, Action Item Board,
-Proposal Tracker, LTAs, Analytics, Configuration and About. A proposal and its tracker
-card are the same database record, so nothing is entered twice.
+A proposal and its tracker card share one database record, so nothing is entered twice.
 
 | Entered or done once                         | Used everywhere                                                            |
 | -------------------------------------------- | -------------------------------------------------------------------------- |
@@ -56,7 +64,7 @@ same proposal, different fields are combined; if both change the same field, the
 
 The rest of the workbench is live too: every open page checks every 15 seconds whether anyone
 saved something and reloads only if so (pages stop checking while hidden or after five minutes
-without use, and check again as soon as someone returns), so the dashboard, proposals, BOMs and inbox stay current
+without use, and check again as soon as someone returns), so proposals, BOMs and the inbox stay current
 without pressing Refresh. A form that is open keeps the version it opened with; if someone else
 saves that record first, saving the form is refused with a conflict instead of overwriting their
 change. Close the form and open it again to see their version.

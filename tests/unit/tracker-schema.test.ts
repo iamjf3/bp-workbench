@@ -31,4 +31,44 @@ describe("tracker records the server accepts", () => {
   it("still accepts rounds archived before inputs were kept", () => {
     expect(rounds.parse([round])[0]).not.toHaveProperty("complexity");
   });
+
+  it("keeps a price agreement's program and hand-set LTA flag", () => {
+    const agreement = recordSchemas.agreements.parse({
+      id: "lta-1",
+      supplier: "Synthetic Supplier",
+      partNumbers: ["PN-1"],
+      owner: { employeeId: "person-1", name: "Person One" },
+      collaborators: [],
+      signedDate: "2099-01-15",
+      expiresDate: "2099-09-30",
+      lta: true,
+      program: "Atlas",
+      fileRef: "",
+      notes: "",
+      createdAt: "2099-01-15T12:00:00.000Z",
+      updatedAt: "2099-01-15T12:00:00.000Z",
+      createdBy: "Person One",
+      source: "user",
+    });
+    expect(agreement).toMatchObject({ lta: true, program: "Atlas" });
+  });
+
+  it("checks alternate sources", () => {
+    const source = {
+      id: "src-1",
+      partNumber: "PN-1",
+      supplier: "Synthetic Supplier",
+      addedDate: "2099-01-15",
+      addedBy: "Person One",
+      notes: "",
+      createdAt: "2099-01-15T12:00:00.000Z",
+      updatedAt: "2099-01-15T12:00:00.000Z",
+      source: "user",
+    };
+    expect(recordSchemas.sources.parse(source)).toMatchObject({ partNumber: "PN-1" });
+    expect(() => recordSchemas.sources.parse({ ...source, supplier: " " })).toThrow(
+      /Add the supplier/,
+    );
+    expect(() => recordSchemas.sources.parse({ ...source, addedDate: "2099-02-30" })).toThrow();
+  });
 });

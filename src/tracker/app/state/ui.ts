@@ -74,8 +74,8 @@ interface UIState {
   deleting: DeleteRequest | null;
 }
 
-/** Proposals and action items can be deleted together; LTAs on their own. */
-export type DeleteRequest = { kind: 'items' | 'agreements'; ids: string[] };
+/** Proposals and action items can be deleted together; price agreements and alternate sources on their own. */
+export type DeleteRequest = { kind: 'items' | 'agreements' | 'sources'; ids: string[] };
 
 export const EMPTY_BOARD_FILTERS: BoardFilters = {
   search: '',

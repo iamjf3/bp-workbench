@@ -2,8 +2,7 @@ import type { ReactNode } from 'react';
 import { goalTarget, isIndividual, personTarget } from '../../domain/goals';
 import { countsTowardGoal, goalByOwner, goalLeft, goalProgress, personKey, signedByNow, signedBetween } from '../../domain/lta';
 import type { Agreement, Employee } from '../../domain/types';
-import { useLookups, useLtaGoal } from '../../state/hooks';
-import { useData } from '../../state/store';
+import { useLookups, useLtaGoal, useLtas } from '../../state/hooks';
 import { setUI, useUI, type LtaGoalView } from '../../state/ui';
 import { Donut, Legend } from '../../ui/charts';
 import { GoalBar } from '../../ui/LtaParts';
@@ -73,7 +72,7 @@ function GoalPanes({ view, yearly, individual }: { view: LtaGoalView; yearly: Re
 /** LTAs counted toward the goal for the selected year. With an employee filter, only theirs. */
 function useGoalData(scope: AnalyticsScope) {
   const L = useLookups();
-  const all = useData((d) => d.agreements);
+  const all = useLtas();
   const goal = useLtaGoal();
   const ids = scope.dims.employeeIds;
   const list = ids.length ? all.filter((a) => ids.some((id) => personKey(a.owner) === `emp:${id}`)) : all;

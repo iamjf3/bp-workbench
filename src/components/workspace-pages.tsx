@@ -6,7 +6,7 @@ import type { Bom, BomItem, Proposal, Rfq } from "@/shared/contracts";
 import type { PageProps } from "./workbench";
 import { Badge, EmptyState, Icon, Progress, downloadContent, formatDate, label, money } from "./ui";
 import { SmallBusinessPlanPanel } from "./small-business-plan";
-import { AuditExportPanel } from "./audit-export";
+import { AuditExportPanel, useAuditFix } from "./audit-export";
 import { PackagingPanel, PackagingSwitch } from "./packaging";
 import { bomWorkbook } from "@/domain/bomExport";
 import { XLSX_TYPE } from "@/domain/xlsx";
@@ -136,169 +136,6 @@ function Ownership({
   );
 }
 
-export function Dashboard(props: PageProps) {
-  const { data, open, openProposal } = props;
-  const mine = data.boms.filter((bom) => bom.assigneeId === data.user.id);
-  const proposals = data.proposals.filter(
-    (proposal) =>
-      proposal.ownerId === data.user.id || mine.some((bom) => bom.proposalId === proposal.id),
-  );
-  const pending = data.reviews.filter((review) => review.status === "PENDING");
-  const unpriced = mine
-    .flatMap((bom) => bom.items)
-    .filter((item) => item.sourceType === "BUY" && item.coverage === "UNPRICED").length;
-  const priority = [...data.proposals]
-    .filter((proposal) => proposal.status !== "COMPLETE")
-    .sort(
-      (a, b) =>
-        byDueDate(a, b) || proposalCoverage(a.id, data.boms) - proposalCoverage(b.id, data.boms),
-    );
-  return (
-    <div className="page-stack">
-      <PageHeading
-        title={`Good to see you, ${data.user.name.split(" ")[0]}.`}
-        actions={
-          <button
-            className="button primary"
-            type="button"
-            onClick={() => open({ type: "proposal" })}
-          >
-            <Icon name="plus" size={17} />
-            New proposal
-          </button>
-        }
-      />
-      <div className="metrics-grid">
-        <Metric
-          icon="layers"
-          value={proposals.length}
-          title="My proposals"
-          detail="Across your assigned BOMs"
-          tone="blue"
-        />
-        <Metric
-          icon="quote"
-          value={mine.length}
-          title="My BOMs"
-          detail={`${mine.filter((bom) => bom.status === "COMPLETE").length} completed`}
-          tone="blue"
-        />
-        <Metric
-          icon="send"
-          value={unpriced}
-          title="Lines to source"
-          detail="On your assigned BOMs"
-          tone="teal"
-        />
-        <Metric
-          icon="shield"
-          value={pending.length}
-          title="Team reviews"
-          detail="Awaiting independent review"
-          tone="amber"
-        />
-      </div>
-      <div className="dashboard-columns">
-        <section className="panel">
-          <header className="panel-header">
-            <div>
-              <h2>Proposal priorities</h2>
-            </div>
-            <Badge>{priority.length} active</Badge>
-          </header>
-          {priority.length ? (
-            <div className="priority-list">
-              {priority.slice(0, 8).map((proposal, index) => (
-                <button
-                  type="button"
-                  className="priority-row"
-                  key={proposal.id}
-                  onClick={() => openProposal(proposal.id)}
-                >
-                  <span className="priority-rank">{String(index + 1).padStart(2, "0")}</span>
-                  <span className="priority-description">
-                    <strong>{proposalName(proposal)}</strong>
-                    <small>
-                      {[proposal.number, proposal.customer].filter(Boolean).join(" · ")}
-                    </small>
-                  </span>
-                  <span className="priority-due">
-                    <strong>{formatDate(proposal.materialDueDate)}</strong>
-                    <small>Material quote due</small>
-                  </span>
-                  <Progress value={proposalCoverage(proposal.id, data.boms)} />
-                  <Icon name="arrow" size={17} />
-                </button>
-              ))}
-            </div>
-          ) : (
-            <EmptyState
-              title="A clean start"
-              action={
-                <button
-                  className="button primary"
-                  type="button"
-                  onClick={() => open({ type: "proposal" })}
-                >
-                  Create first proposal
-                </button>
-              }
-            />
-          )}
-        </section>
-        <div className="page-stack">
-          <section className="panel">
-            <header className="panel-header">
-              <h2>Team activity</h2>
-            </header>
-            <div className="activity-list">
-              {data.audit.slice(0, 5).map((entry) => (
-                <div className="activity-row" key={entry.id}>
-                  <span className="activity-dot" />
-                  <div>
-                    <strong>{label(entry.action)}</strong>
-                    <p>
-                      {entry.actor} · {formatDate(entry.createdAt)}
-                    </p>
-                  </div>
-                </div>
-              ))}
-              {!data.audit.length ? <p className="muted">No activity yet.</p> : null}
-            </div>
-          </section>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function Metric({
-  icon,
-  value,
-  title,
-  detail,
-  tone,
-}: {
-  icon: string;
-  value: number;
-  title: string;
-  detail: string;
-  tone: string;
-}) {
-  return (
-    <div className={`metric ${tone}`}>
-      <span className="metric-icon">
-        <Icon name={icon} size={23} />
-      </span>
-      <strong className="metric-value">{value}</strong>
-      <span className="metric-copy">
-        <strong>{title}</strong>
-        <small>{detail}</small>
-      </span>
-    </div>
-  );
-}
-
 function proposalCoverage(id: string, boms: Bom[]) {
   const list = boms.filter((bom) => bom.proposalId === id);
   return list.length
@@ -325,7 +162,13 @@ export function ProposalList(props: PageProps) {
           .includes(search.toLowerCase())
       );
     })
-    .sort((a, b) => byDueDate(a, b));
+    // Open work first, soonest material due date first, then the least priced.
+    .sort(
+      (a, b) =>
+        Number(a.status === "COMPLETE") - Number(b.status === "COMPLETE") ||
+        byDueDate(a, b) ||
+        proposalCoverage(a.id, data.boms) - proposalCoverage(b.id, data.boms),
+    );
   return (
     <div className="page-stack">
       <PageHeading
@@ -598,6 +441,10 @@ export function ProposalWorkspace(
   const [page, setPage] = useState("work");
   const boms = data.boms.filter((row) => row.proposalId === proposal.id);
   const bom = selectedBom?.proposalId === proposal.id ? selectedBom : boms[0];
+  const fixes = useAuditFix({ data, proposal, page, bomId: bom?.id, setPage, onSelectBom, open });
+  // The BOM line picked in the table; the quality requirements follow it.
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const picked = bom?.items.find((item) => item.id === pickedId) ?? null;
   const manager = data.user.role === "MANAGER";
   const canEditProposal = manager || proposal.ownerId === data.user.id;
   const canEdit = Boolean(bom && (manager || bom.assigneeId === data.user.id));
@@ -780,7 +627,14 @@ export function ProposalWorkspace(
         )
       ) : null}
       {page === "packaging" ? <PackagingPanel data={data} act={act} proposal={proposal} /> : null}
-      {page === "audit" ? <AuditExportPanel proposal={proposal} changes={data.changes} /> : null}
+      {page === "audit" ? (
+        <AuditExportPanel
+          proposal={proposal}
+          changes={data.changes}
+          onFix={fixes.onFix}
+          canFix={fixes.canFix}
+        />
+      ) : null}
       {page === "details" ? (
         <section className="panel" id="page-details" role="tabpanel" aria-labelledby="tab-details">
           <header className="panel-header">
@@ -952,7 +806,14 @@ export function ProposalWorkspace(
                       </div>
                     ) : null}
                     {bom.items.length ? (
-                      <BomTable {...props} bom={bom} canEdit={canEdit} />
+                      <BomTable
+                        {...props}
+                        bom={bom}
+                        canEdit={canEdit}
+                        focusItemId={fixes.focus?.itemId}
+                        pickedId={picked?.id ?? null}
+                        onPick={(id) => setPickedId((current) => (current === id ? null : id))}
+                      />
                     ) : (
                       <EmptyState
                         title="Build this BOM"
@@ -973,36 +834,28 @@ export function ProposalWorkspace(
                   <div className="workspace-secondary-grid">
                     <section className="panel">
                       <header className="panel-header">
-                        <h2>Quality requirements</h2>
+                        <h2>
+                          Quality requirements
+                          {picked ? (
+                            <span className="panel-sub mono"> · {picked.partNumber}</span>
+                          ) : null}
+                        </h2>
                         <Icon name="shield" size={19} />
                       </header>
                       <div className="panel-body">
-                        {bom.items.some((item) => item.qualityClauses.length) ? (
-                          bom.items
-                            .filter((item) => item.qualityClauses.length)
-                            .map((item) => (
-                              <div className="requirement-line" key={item.id}>
-                                <strong className="mono">
-                                  {item.partNumber} · Rev {item.revision}
-                                </strong>
-                                <div className="chips">
-                                  {item.qualityClauses.map((clause) => (
-                                    <span className="requirement-chip" key={clause}>
-                                      {clause}
-                                    </span>
-                                  ))}
-                                </div>
-                              </div>
-                            ))
-                        ) : (
-                          <p className="muted">
-                            No quality requirements entered. Add applicable clauses on each part
-                            before preparing an RFQ.
-                          </p>
-                        )}
+                        <QualityRequirements
+                          bom={bom}
+                          picked={picked}
+                          canEdit={canEdit}
+                          onShowAll={() => setPickedId(null)}
+                          onEdit={(itemId) => open({ type: "item", bomId: bom.id, itemId })}
+                        />
                       </div>
                     </section>
-                    <section className="panel">
+                    <section
+                      id="fix-review"
+                      className={`panel${fixes.focus?.anchor === "review" ? " is-focused" : ""}`}
+                    >
                       <header className="panel-header">
                         <h2>Review &amp; completion</h2>
                         <Icon name="check" size={19} />
@@ -1155,14 +1008,104 @@ export function ProposalWorkspace(
   );
 }
 
-function BomTable(props: PageProps & { bom: Bom; canEdit: boolean }) {
-  const { data, bom, canEdit, open } = props;
+/** The quality clauses of the picked BOM line and the lines under it, or of every line. */
+function QualityRequirements({
+  bom,
+  picked,
+  canEdit,
+  onShowAll,
+  onEdit,
+}: {
+  bom: Bom;
+  picked: BomItem | null;
+  canEdit: boolean;
+  onShowAll: () => void;
+  onEdit: (itemId: string) => void;
+}) {
+  const under = (item: BomItem) => {
+    for (let parent = item.parentId; parent; ) {
+      if (parent === picked?.id) return true;
+      parent = bom.items.find((row) => row.id === parent)?.parentId ?? null;
+    }
+    return false;
+  };
+  const lines = bom.items.filter(
+    (item) =>
+      (!picked || item.id === picked.id || under(item)) &&
+      (item.qualityClauses.length || item.id === picked?.id),
+  );
+  return (
+    <>
+      {lines.map((item) => (
+        <div className="requirement-line" key={item.id}>
+          <strong className="mono">
+            {item.partNumber} · Rev {item.revision}
+          </strong>
+          {item.qualityClauses.length ? (
+            <div className="chips">
+              {item.qualityClauses.map((clause) => (
+                <span className="requirement-chip" key={clause}>
+                  {clause}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="muted">No quality requirements on this line.</p>
+          )}
+        </div>
+      ))}
+      {!lines.length ? (
+        <p className="muted">
+          No quality requirements entered. Add applicable clauses on each part before preparing an
+          RFQ.
+        </p>
+      ) : null}
+      {picked ? (
+        <div className="requirement-actions">
+          {canEdit ? (
+            <button
+              type="button"
+              className="button secondary compact"
+              onClick={() => onEdit(picked.id)}
+            >
+              Edit {picked.partNumber}
+            </button>
+          ) : null}
+          <button type="button" className="button ghost compact" onClick={onShowAll}>
+            Show all lines
+          </button>
+        </div>
+      ) : (
+        <p className="muted requirement-hint">Click a BOM line to see only its requirements.</p>
+      )}
+    </>
+  );
+}
+
+function BomTable(
+  props: PageProps & {
+    bom: Bom;
+    canEdit: boolean;
+    focusItemId?: string;
+    pickedId?: string | null;
+    onPick?: (itemId: string) => void;
+  },
+) {
+  const { data, bom, canEdit, open, focusItemId, pickedId, onPick } = props;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  // A line an audit finding led to shows even under a collapsed parent.
+  const opened = new Set<string>();
+  for (
+    let parent = bom.items.find((row) => row.id === focusItemId)?.parentId;
+    parent && !opened.has(parent);
+    parent = bom.items.find((row) => row.id === parent)?.parentId
+  )
+    opened.add(parent);
   function visible(item: BomItem) {
     let parent = item.parentId;
     const seen = new Set<string>();
     while (parent && !seen.has(parent)) {
-      if (collapsed.has(parent)) return false;
+      if (collapsed.has(parent) && !opened.has(parent)) return false;
       seen.add(parent);
       parent = bom.items.find((row) => row.id === parent)?.parentId || null;
     }
@@ -1188,7 +1131,22 @@ function BomTable(props: PageProps & { bom: Bom; canEdit: boolean }) {
             return (
               <tr
                 key={item.id}
-                className={`indent-level-${Math.min(item.level, 3)}${item.sourceType === "MAKE" ? " make-row" : ""}`}
+                id={`bom-line-${item.id}`}
+                className={`indent-level-${Math.min(item.level, 3)}${item.sourceType === "MAKE" ? " make-row" : ""}${item.id === focusItemId ? " is-focused" : ""}${onPick ? " is-pickable" : ""}${item.id === pickedId ? " is-picked" : ""}`}
+                aria-selected={onPick ? item.id === pickedId : undefined}
+                tabIndex={onPick ? 0 : undefined}
+                onClick={(event) => {
+                  // Buttons in the row keep their own job.
+                  if ((event.target as HTMLElement).closest("button, a, input, select")) return;
+                  onPick?.(item.id);
+                }}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    onPick?.(item.id);
+                  }
+                }}
               >
                 <td>
                   <div
@@ -1350,7 +1308,7 @@ export function RfqPage(props: PageProps) {
   return (
     <div className="page-stack">
       <PageHeading
-        title="RFQ by parts"
+        title="RFQs"
         actions={
           <button
             className="button teal"
@@ -1607,7 +1565,7 @@ export function QuotesPage(props: PageProps) {
   return (
     <div className="page-stack">
       <PageHeading
-        title="Quotes & agreements"
+        title="Quotes & prices"
         actions={
           <button
             className="button teal"
@@ -1624,7 +1582,7 @@ export function QuotesPage(props: PageProps) {
           {[
             ["ALL", "All evidence"],
             ["QUOTE", "Quotes"],
-            ["LTA", "LTAs"],
+            ["LTA", "Agreement prices"],
             ["HISTORICAL", "Historical"],
           ].map(([id, title]) => (
             <button
@@ -1981,152 +1939,6 @@ export function InboxPage({ data, act, openProposal }: PageProps) {
             <EmptyState title="Choose a message" icon="inbox" />
           )}
         </div>
-      </section>
-    </div>
-  );
-}
-
-export function TeamPage({ data, openProposal }: PageProps) {
-  const [personId, setPersonId] = useState("all");
-  const people = data.users.filter((user) => personId === "all" || user.id === personId);
-  const complete = data.boms.filter(
-    (bom) => bom.status === "COMPLETE" && (personId === "all" || bom.assigneeId === personId),
-  );
-  const active = data.boms.filter(
-    (bom) => bom.status !== "COMPLETE" && (personId === "all" || bom.assigneeId === personId),
-  );
-  const pending = data.reviews.filter(
-    (review) =>
-      review.status === "PENDING" &&
-      data.boms.some(
-        (bom) => bom.id === review.bomId && (personId === "all" || bom.assigneeId === personId),
-      ),
-  );
-  return (
-    <div className="page-stack">
-      <PageHeading title="Team workload & completion" />
-      <div className="filter-bar">
-        <label className="inline-field">
-          Team member
-          <select value={personId} onChange={(event) => setPersonId(event.target.value)}>
-            <option value="all">Whole B&P team</option>
-            {data.users.map((user) => (
-              <option value={user.id} key={user.id}>
-                {user.name} · {label(user.role)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="metrics-grid three">
-        <Metric
-          icon="layers"
-          value={active.length}
-          title="Active BOMs"
-          detail="Current assignment ownership"
-          tone="blue"
-        />
-        <Metric
-          icon="check"
-          value={complete.length}
-          title="Completed BOMs"
-          detail="Manager-completed records"
-          tone="teal"
-        />
-        <Metric
-          icon="shield"
-          value={pending.length}
-          title="Pending reviews"
-          detail="Independent review requested"
-          tone="amber"
-        />
-      </div>
-      <section className="panel">
-        <header className="panel-header">
-          <h2>Workload by teammate</h2>
-          <Badge>{data.boms.filter((bom) => !bom.assigneeId).length} unassigned BOMs</Badge>
-        </header>
-        <div className="table-scroll">
-          <table className="data-table team-table">
-            <thead>
-              <tr>
-                <th>Team member</th>
-                <th>Active proposals</th>
-                <th>Active BOMs</th>
-                <th>Completed BOMs</th>
-                <th>Unpriced Buy lines</th>
-                <th>Current material coverage</th>
-              </tr>
-            </thead>
-            <tbody>
-              {people.map((user) => {
-                const boms = data.boms.filter((bom) => bom.assigneeId === user.id);
-                const live = boms.filter((bom) => bom.status !== "COMPLETE");
-                const coverage = live.length
-                  ? Math.round(live.reduce((sum, bom) => sum + bom.completion, 0) / live.length)
-                  : null;
-                return (
-                  <tr key={user.id}>
-                    <td>
-                      <strong>{user.name}</strong>
-                      <span className="cell-sub">B&P {label(user.role)}</span>
-                    </td>
-                    <td>{new Set(live.map((bom) => bom.proposalId)).size}</td>
-                    <td>{live.length}</td>
-                    <td>{boms.filter((bom) => bom.status === "COMPLETE").length}</td>
-                    <td>
-                      {
-                        live
-                          .flatMap((bom) => bom.items)
-                          .filter(
-                            (item) => item.sourceType === "BUY" && item.coverage === "UNPRICED",
-                          ).length
-                      }
-                    </td>
-                    <td>
-                      {coverage === null ? (
-                        <span className="muted">N/A — no active BOMs</span>
-                      ) : (
-                        <Progress value={coverage} />
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      <section className="panel">
-        <header className="panel-header">
-          <h2>Active work needing attention</h2>
-        </header>
-        {active.length ? (
-          <div className="priority-list">
-            {active
-              .sort((a, b) => a.completion - b.completion)
-              .map((bom) => (
-                <button
-                  type="button"
-                  className="priority-row"
-                  key={bom.id}
-                  onClick={() => openProposal(bom.proposalId, bom.id)}
-                >
-                  <span className="priority-description">
-                    <strong>{bom.name}</strong>
-                    <small>
-                      {bom.number} ·{" "}
-                      {data.users.find((user) => user.id === bom.assigneeId)?.name || "Unassigned"}
-                    </small>
-                  </span>
-                  <Progress value={bom.completion} />
-                  <Icon name="arrow" size={17} />
-                </button>
-              ))}
-          </div>
-        ) : (
-          <EmptyState title="No active work in this view" icon="team" />
-        )}
       </section>
     </div>
   );

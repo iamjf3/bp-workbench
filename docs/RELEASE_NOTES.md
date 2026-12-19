@@ -4,8 +4,8 @@ The proposal tracker is part of the workbench, and both use one record per propo
 
 ## Included
 
-- The complete tracker: Overview, Action Item Board, Proposal Tracker, LTAs, Analytics,
-  Configuration and About, in the workbench's navigation.
+- Pricing and Suppliers now use tabs. Old Team overview links open the Team view on Overview.
+- Open Inbox from the header and About from the tracker footer, including on Configuration.
 - The tracker's colors, type, spacing and motion across the whole workbench.
 - One record per proposal. Number, type, owner, dates, part number and status are shared. BOMs
   fill in the card's counts and part number, and completing or reopening work updates both.
@@ -16,6 +16,19 @@ The proposal tracker is part of the workbench, and both use one record per propo
   error 1102).
 - Shorter text throughout: page subtitles, slogans, step lists and long notes were removed or
   cut to one line, the sign-in screen is a single team list, and proposal tabs have short names.
+- Price agreements (formerly LTAs): agreements of 6 months or more, with a Program column and
+  spreadsheet import (.xlsx or .csv, previewed before anything is added). Terms of 12 months or
+  more are LTAs automatically; shorter ones can be marked LTA by hand. Only LTAs count toward
+  the LTA goal.
+- Alternate sources: the suppliers known to support a part, with who added each and when.
+- Audit findings link to the place to fix them. Only what the submission requires blocks it;
+  what an evaluator may ask is a question, and award-time items are notes.
+- The workbench opens on Overview, first in the menu, with a Team / Individual switch; the
+  Dashboard is gone. Proposals list soonest due first.
+- Clicking a BOM line shows that line's quality requirements (and the lines under it).
+- A shorter menu: Work (Overview, Proposals & BOMs, Proposal Tracker, Action Item Board,
+  Analytics), Sourcing (RFQs, Pricing, Suppliers) and Manage.
+- Demo data is varied and can be refreshed without touching other records or audit history.
 - Download BOM: an Excel file with a BOM tab in the standard costed-BOM column order (pack
   columns hidden) and a Planning BOM tab with a cost line and tariff line per top-level
   assembly, a total, and a quoted / historical / estimate breakdown that includes packaging.

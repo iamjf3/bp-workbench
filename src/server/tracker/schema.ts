@@ -159,7 +159,7 @@ const tasks = z.object({
 
 const person = z.object({
   employeeId: id.nullable(),
-  name: filled("Name everyone on the LTA."),
+  name: filled("Name everyone on the agreement."),
   role: z.enum(["scpm", "buyer", "other"]).optional(),
 });
 const agreements = z.object({
@@ -170,6 +170,8 @@ const agreements = z.object({
   collaborators: z.array(person).max(50),
   signedDate: day,
   expiresDate: day.nullable(),
+  lta: z.boolean().optional(),
+  program: line(120).optional(),
   countsTowardGoal: z.boolean().optional(),
   fileRef: line(2000),
   notes: line(10_000),
@@ -177,6 +179,19 @@ const agreements = z.object({
   createdAt: time,
   updatedAt: time,
   createdBy: line(),
+  createdById: id.optional(),
+  source: z.enum(["seed", "user"]),
+});
+
+const sources = z.object({
+  id,
+  partNumber: filled("Add the part number.", 120),
+  supplier: filled("Add the supplier."),
+  addedDate: day,
+  addedBy: line(),
+  notes: line(3000),
+  createdAt: time,
+  updatedAt: time,
   createdById: id.optional(),
   source: z.enum(["seed", "user"]),
 });
@@ -312,6 +327,7 @@ export const recordSchemas = {
   proposals,
   tasks,
   agreements,
+  sources,
   employees,
   tags,
   categories,
@@ -328,6 +344,7 @@ const op = z
       "proposals",
       "tasks",
       "agreements",
+      "sources",
       "scoringVersions",
       "settings",
       "meta",

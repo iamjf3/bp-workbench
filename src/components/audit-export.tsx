@@ -1,25 +1,36 @@
 "use client";
 
 import { SlideGroup } from "./motion";
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { AuditSnapshot } from "@/shared/audit";
-import type { Proposal } from "@/shared/contracts";
+import type { Proposal, Workspace } from "@/shared/contracts";
 import {
   READINESS_TEXT,
+  SEVERITY_PLURAL,
+  SEVERITY_TEXT,
   readiness,
   runAuditChecks,
   type Finding,
+  type FixTarget,
   type Severity,
 } from "@/domain/auditChecks";
 import { PACKAGE_FOLDERS, buildAuditPackage } from "@/domain/auditPackage";
 import { Badge, Field, downloadContent } from "./ui";
+import type { DialogState } from "./workspace-dialogs";
 
 const PAGE = 100;
-const SEVERITY_TEXT: Record<Severity, string> = {
-  blocker: "Blocker",
-  warning: "Warning",
-  info: "Note",
-};
+/** Takes the user to where a finding is fixed. */
+export type OnFix = (fix: FixTarget) => void;
+/** Whether this user can act on a fix target; findings they can't fix stay plain text. */
+export type CanFix = (fix: FixTarget) => boolean;
 
 async function loadSnapshot(
   proposalId: string,
@@ -40,7 +51,18 @@ async function loadSnapshot(
 }
 
 /** Audit readiness for one proposal and the numbered audit package download. */
-export function AuditExportPanel({ proposal, changes }: { proposal: Proposal; changes: string }) {
+export function AuditExportPanel({
+  proposal,
+  changes,
+  onFix,
+  canFix = () => true,
+}: {
+  proposal: Proposal;
+  changes: string;
+  onFix?: OnFix;
+  canFix?: CanFix;
+}) {
+  const fixOf = (row: Finding) => (onFix && row.fix && canFix(row.fix) ? row.fix : undefined);
   const [snapshot, setSnapshot] = useState<AuditSnapshot | null>(null);
   const [busy, setBusy] = useState<"check" | "package" | null>("check");
   const [error, setError] = useState("");
@@ -169,9 +191,15 @@ export function AuditExportPanel({ proposal, changes }: { proposal: Proposal; ch
             <div className="audit-summary" aria-live="polite">
               <span className="audit-state">{READINESS_TEXT[state.state]}</span>
               <span className="audit-counts">
-                <Badge tone={state.blockers ? "amber" : "teal"}>{state.blockers} blockers</Badge>
-                <Badge tone={state.warnings ? "blue" : "teal"}>{state.warnings} warnings</Badge>
-                <Badge tone="neutral">{state.info} notes</Badge>
+                <Badge tone={state.blockers ? "amber" : "teal"}>
+                  {state.blockers} {SEVERITY_PLURAL.blocker}
+                </Badge>
+                <Badge tone={state.warnings ? "blue" : "teal"}>
+                  {state.warnings} {SEVERITY_PLURAL.warning}
+                </Badge>
+                <Badge tone="neutral">
+                  {state.info} {SEVERITY_PLURAL.info}
+                </Badge>
                 <Badge tone={proposal.pricingAsOf ? "neutral" : "amber"}>
                   {proposal.pricingAsOf
                     ? `Pricing as of ${proposal.pricingAsOf}`
@@ -184,8 +212,8 @@ export function AuditExportPanel({ proposal, changes }: { proposal: Proposal; ch
           ) : null}
         </div>
         <div className="panel-note">
-          A passed check means the record is there and consistent, not that the reasoning is
-          adequate.
+          Blockers stop the submission; questions are what an evaluator may ask. A passed check
+          means the record is there, not that the reasoning is adequate.
         </div>
       </section>
 
@@ -227,7 +255,7 @@ export function AuditExportPanel({ proposal, changes }: { proposal: Proposal; ch
               >
                 <option value="">All</option>
                 <option value="blocker">Blockers</option>
-                <option value="warning">Warnings</option>
+                <option value="warning">Questions</option>
                 <option value="info">Notes</option>
               </select>
             </Field>
@@ -291,7 +319,9 @@ export function AuditExportPanel({ proposal, changes }: { proposal: Proposal; ch
                               :{" "}
                             </small>
                           ) : null}
-                          {first.message}
+                          <FixLink fix={fixOf(first)} onFix={onFix}>
+                            {first.message}
+                          </FixLink>
                           {boms.size > 1 ? (
                             <small className="muted"> · {boms.size} BOMs</small>
                           ) : null}
@@ -336,7 +366,12 @@ export function AuditExportPanel({ proposal, changes }: { proposal: Proposal; ch
                   </thead>
                   <tbody>
                     {shown.slice(0, limit).map((row, index) => (
-                      <FindingRow key={`${row.check}-${row.entityId}-${index}`} row={row} />
+                      <FindingRow
+                        key={`${row.check}-${row.entityId}-${index}`}
+                        row={row}
+                        fix={fixOf(row)}
+                        onFix={onFix}
+                      />
                     ))}
                   </tbody>
                 </table>
@@ -382,7 +417,33 @@ export function AuditExportPanel({ proposal, changes }: { proposal: Proposal; ch
   );
 }
 
-function FindingRow({ row }: { row: Finding }) {
+/** The finding's text, as a button to where it is fixed when there is one. */
+function FixLink({
+  fix,
+  onFix,
+  children,
+}: {
+  fix: FixTarget | undefined;
+  onFix: OnFix | undefined;
+  children: ReactNode;
+}) {
+  if (!fix || !onFix) return <>{children}</>;
+  return (
+    <button type="button" className="audit-fix" title="Go to fix" onClick={() => onFix(fix)}>
+      {children}
+    </button>
+  );
+}
+
+function FindingRow({
+  row,
+  fix,
+  onFix,
+}: {
+  row: Finding;
+  fix: FixTarget | undefined;
+  onFix: OnFix | undefined;
+}) {
   const where =
     [row.bom, row.line ? `line ${row.line}` : "", row.part].filter(Boolean).join(" · ") ||
     row.entityType;
@@ -390,7 +451,11 @@ function FindingRow({ row }: { row: Finding }) {
     <tr>
       <td className={`severity sev-${row.severity}`}>{SEVERITY_TEXT[row.severity]}</td>
       <td>{where}</td>
-      <td>{row.message}</td>
+      <td>
+        <FixLink fix={fix} onFix={onFix}>
+          {row.message}
+        </FixLink>
+      </td>
       <td>
         <small className="muted">
           {row.check} · {row.basis}
@@ -398,4 +463,81 @@ function FindingRow({ row }: { row: Finding }) {
       </td>
     </tr>
   );
+}
+
+/** Where a fix led, shown on the BOM line or section until it fades. */
+export type FixFocus = { itemId?: string; anchor?: FixTarget["anchor"]; at: number };
+
+/**
+ * Click-to-fix for the proposal workspace: switches tab, selects the BOM, marks the line or
+ * section and opens the dialog where the finding is fixed. A dialog this user can't use is left
+ * closed; the tab still opens.
+ */
+export function useAuditFix({
+  data,
+  proposal,
+  page,
+  bomId,
+  setPage,
+  onSelectBom,
+  open,
+}: {
+  data: Workspace;
+  proposal: Proposal;
+  page: string;
+  bomId: string | undefined;
+  setPage: (page: string) => void;
+  onSelectBom: (id: string) => void;
+  open: (dialog: DialogState) => void;
+}) {
+  const [focus, setFocus] = useState<FixFocus | null>(null);
+  const manager = data.user.role === "MANAGER";
+  const allowed = (fix: FixTarget) => {
+    switch (fix.dialog) {
+      case "proposal":
+      case "bom":
+        return manager || proposal.ownerId === data.user.id;
+      case "item": {
+        const row = data.boms.find((bom) => bom.id === fix.bomId);
+        return Boolean(row && (manager || row.assigneeId === data.user.id));
+      }
+      case "supplier":
+        return manager && data.suppliers.some((supplier) => supplier.id === fix.supplierId);
+      case "compare":
+        return Boolean(fix.bomId && fix.itemId);
+      default:
+        return true;
+    }
+  };
+  const canFix: CanFix = (fix) => Boolean(fix.tab) || allowed(fix);
+  const onFix: OnFix = (fix) => {
+    if (fix.tab) setPage(fix.tab);
+    if (fix.bomId && fix.bomId !== bomId) onSelectBom(fix.bomId);
+    if (fix.itemId || fix.anchor)
+      setFocus({ itemId: fix.itemId, anchor: fix.anchor, at: Date.now() });
+    if (!allowed(fix)) {
+      // Someone who can't edit the supplier can still choose another source for the line.
+      if (fix.dialog === "supplier" && fix.bomId && fix.itemId)
+        open({ type: "compare", bomId: fix.bomId, itemId: fix.itemId });
+      return;
+    }
+    if (fix.dialog === "proposal" || fix.dialog === "bom")
+      open({ type: fix.dialog, proposalId: proposal.id });
+    else if (fix.dialog === "item") open({ type: "item", bomId: fix.bomId, itemId: fix.itemId });
+    else if (fix.dialog === "compare")
+      open({ type: "compare", bomId: fix.bomId, itemId: fix.itemId });
+    else if (fix.dialog === "supplier") open({ type: "supplier", supplierId: fix.supplierId });
+  };
+  // Scroll to the line or section once its tab and BOM are showing, then let the mark fade.
+  useEffect(() => {
+    if (!focus) return;
+    const target = document.getElementById(
+      focus.itemId ? `bom-line-${focus.itemId}` : `fix-${focus.anchor}`,
+    );
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    target?.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
+    const timer = window.setTimeout(() => setFocus(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [focus, page, bomId]);
+  return { onFix, canFix, focus };
 }

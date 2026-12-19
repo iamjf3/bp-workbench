@@ -61,7 +61,7 @@ async function signIn(page: Page, email: string) {
   const name = email === managerEmail ? `${tag} Manager` : `${tag} Analyst`;
   await page.goto("/login");
   await page.getByRole("button", { name: new RegExp(name) }).click();
-  await expect(page.getByRole("heading", { name: /Good to see you/ })).toBeVisible({
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible({
     timeout: 30_000,
   });
 }
@@ -69,12 +69,28 @@ async function saved(page: Page) {
   await expect(page.getByRole("dialog")).not.toBeVisible();
 }
 async function navigate(page: Page, name: string) {
+  if (name === "Inbox") {
+    await page
+      .getByRole("banner")
+      .getByRole("button", { name: /^Inbox, \d+ unread$/ })
+      .click();
+    return;
+  }
+  if (name === "About") {
+    await page.getByRole("link", { name: /^About · v/ }).click();
+    return;
+  }
   const menu = page.getByRole("button", { name: "Open navigation", exact: true });
   if (await menu.isVisible()) await menu.click();
   await page
-    .getByRole("navigation")
-    .getByRole("button", name === "Inbox" ? { name: /^Inbox(?:\s|$)/ } : { name, exact: true })
+    .getByRole("navigation", { name: "Workspace", exact: true })
+    .getByRole("button", { name, exact: true })
     .click();
+}
+function sectionTab(page: Page, section: string, name: string) {
+  return page
+    .getByRole("navigation", { name: section, exact: true })
+    .getByRole("button", { name, exact: true });
 }
 async function openWork(page: Page) {
   await navigate(page, "Proposals & BOMs");
@@ -90,7 +106,6 @@ test("real users can intake, structure, source, export and independently complet
   const browserErrors: string[] = [];
   page.on("pageerror", (error) => browserErrors.push(error.message));
   await signIn(page, analystEmail);
-  await expect(page.getByRole("button", { name: "Team overview", exact: true })).toHaveCount(0);
   await navigate(page, "Proposals & BOMs");
   await page.getByRole("button", { name: "New contract", exact: true }).click();
   let dialog = page.getByRole("dialog");
@@ -140,6 +155,15 @@ test("real users can intake, structure, source, export and independently complet
   await page.getByRole("button", { name: `Collapse ${makePart}`, exact: true }).click();
   await expect(page.getByRole("row").filter({ hasText: buyPart })).toHaveCount(0);
   await page.getByRole("button", { name: `Expand ${makePart}`, exact: true }).click();
+  // Picking a line narrows the quality requirements to it and the lines under it.
+  const quality = page.locator("section.panel").filter({
+    has: page.getByRole("heading", { name: /^Quality requirements/ }),
+  });
+  await page.getByRole("row").filter({ hasText: buyPart }).getByText("Level 1").click();
+  await expect(quality.getByRole("heading")).toContainText(buyPart);
+  await expect(quality).toContainText("QC-TEST — inspection report");
+  await quality.getByRole("button", { name: "Show all lines", exact: true }).click();
+  await expect(quality.getByRole("heading")).toHaveText("Quality requirements");
   await navigate(page, "Suppliers");
   await page.getByRole("button", { name: "Add supplier", exact: true }).first().click();
   dialog = page.getByRole("dialog");
@@ -186,7 +210,7 @@ test("real users can intake, structure, source, export and independently complet
   await dialog.getByLabel(`Quantities for ${bomNumber} ${buyPart}`, { exact: true }).fill("10, 25");
   await dialog.getByRole("button", { name: "Prepare RFQ · 1 lines", exact: true }).click();
   await saved(page);
-  await navigate(page, "RFQ by parts");
+  await navigate(page, "RFQs");
   await page.getByRole("button", { name: /Prepared packages/ }).click();
   await page.getByRole("button", { name: "Prepare supplier CSV files", exact: true }).click();
   const downloadButton = page.getByRole("button", {
@@ -248,10 +272,11 @@ test("real users can intake, structure, source, export and independently complet
   expect((await db.bom.findUniqueOrThrow({ where: { number: bomNumber } })).status).toBe(
     "COMPLETE",
   );
-  await navigate(managerPage, "Team overview");
-  await expect(
-    managerPage.getByRole("heading", { name: "Team workload & completion" }),
-  ).toBeVisible();
+  await navigate(managerPage, "Overview");
+  await expect(managerPage.getByRole("link", { name: "Team", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   await managerPage.screenshot({ path: "test-results/manager-team.png", fullPage: true });
   // Every page has its own address, so reloading stays on the proposal.
   await page.reload();
@@ -282,6 +307,7 @@ test("mobile navigation, forms and message reading fit a narrow viewport", async
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   await navigate(page, "Inbox");
+  await expect(page).toHaveURL(/#\/inbox$/);
   await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
   await page.screenshot({ path: "test-results/mobile-inbox.png", fullPage: true });
 });
@@ -295,6 +321,7 @@ test("a proposal is entered once and stays the same in the workbench and the tra
   page.on("pageerror", (error) => browserErrors.push(error.message));
   const number = `${tag}-ONCE`;
   await signIn(page, analystEmail);
+  await navigate(page, "Proposals & BOMs");
   await page.getByRole("button", { name: "New proposal", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Proposal number", { exact: true }).fill(number);
@@ -370,6 +397,7 @@ test("people see each other's saves without refreshing, and an outdated form can
   await managerPage.getByRole("button", { name: "All proposals", exact: true }).click();
 
   // The analyst creates a proposal; the manager's open list shows it without a refresh.
+  await navigate(page, "Proposals & BOMs");
   await page.getByRole("button", { name: "New proposal", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Proposal number", { exact: true }).fill(number);
@@ -413,6 +441,7 @@ test("people see each other's saves without refreshing, and an outdated form can
 });
 
 async function newProposal(page: Page, number: string, name: string) {
+  await navigate(page, "Proposals & BOMs");
   await page.getByRole("button", { name: "New proposal", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Proposal number", { exact: true }).fill(number);
@@ -483,6 +512,59 @@ test("a proposal deleted in one place leaves the tracker, the board and the work
   await managerContext.close();
 });
 
+test("the manager menu groups pricing and supplier pages under their active item", async ({
+  page,
+}) => {
+  await signIn(page, managerEmail);
+  const menu = page.getByRole("navigation", { name: "Workspace", exact: true });
+  await expect(menu.getByRole("button")).toHaveText([
+    "Overview",
+    "Proposals & BOMs",
+    "Proposal Tracker",
+    "Action Item Board",
+    "Analytics",
+    "RFQs",
+    "Pricing",
+    "Suppliers",
+    "People & roles",
+    "Configuration",
+  ]);
+  for (const [section, primary, secondary, first, second] of [
+    ["Pricing", "Quotes & prices", "Price agreements", "quotes", "ltas"],
+    ["Suppliers", "Suppliers", "Alternate sources", "suppliers", "sources"],
+  ]) {
+    await navigate(page, section);
+    const item = menu.getByRole("button", { name: section, exact: true });
+    const expectActive = async (title: string, route: string) => {
+      await expect(page).toHaveURL(new RegExp(`#/${route}$`));
+      await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
+      await expect(item).toHaveClass(/\bactive\b/);
+      await expect(item).toHaveAttribute("aria-current", "page");
+      await expect(sectionTab(page, section, title)).toHaveAttribute("aria-current", "page");
+    };
+    await expectActive(primary, first);
+    if (section === "Pricing") {
+      await expect(page.getByRole("button", { name: "Agreement prices" })).toBeVisible();
+    }
+    await sectionTab(page, section, secondary).click();
+    await expectActive(secondary, second);
+    await sectionTab(page, section, primary).click();
+    await expectActive(primary, first);
+  }
+});
+
+test("old team links open the Team view on Overview", async ({ page }) => {
+  await signIn(page, managerEmail);
+  await page.getByRole("link", { name: "Individual", exact: true }).click();
+  await page.goto("/#/team");
+  await expect(page).toHaveURL(/#\/overview\?view=team$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Team", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+});
+
 test("every tracker page opens without errors or sideways scrolling", async ({ page }) => {
   test.setTimeout(120_000);
   const problems: string[] = [];
@@ -493,21 +575,35 @@ test("every tracker page opens without errors or sideways scrolling", async ({ p
   await signIn(page, managerEmail);
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const [name, heading] of [
+    for (const [name, heading, tab] of [
       ["Overview", "Overview"],
       ["Action Item Board", "Action Item Board"],
       ["Proposal Tracker", "Proposal Tracker"],
-      ["LTAs", "Long-term agreements"],
+      ["Pricing", "Quotes & prices"],
+      ["Pricing", "Price agreements", true],
+      ["Suppliers", "Suppliers"],
+      ["Suppliers", "Alternate sources", true],
       ["Analytics", "Analytics"],
       ["Configuration", "Configuration"],
       ["About", "About"],
     ] as const) {
-      await navigate(page, name);
-      await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+      if (tab) await sectionTab(page, name, heading).click();
+      else await navigate(page, name);
+      await expect(
+        page.getByRole("heading", { level: 1, name: heading, exact: true }),
+      ).toBeVisible();
+      if (name === "Pricing" || name === "Suppliers") {
+        const tabs = page.getByRole("navigation", { name }).locator(".workspace-tabs");
+        expect(await tabs.evaluate((row) => row.scrollWidth - row.clientWidth)).toBe(0);
+      }
+      if (tab) {
+        const actions = page.locator(".page-head .page-actions");
+        expect(await actions.evaluate((row) => row.scrollWidth - row.clientWidth)).toBe(0);
+      }
       const extra = await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,
       );
-      if (extra > 0) problems.push(`${name} is ${extra}px too wide at ${width}px`);
+      if (extra > 0) problems.push(`${heading} is ${extra}px too wide at ${width}px`);
     }
   }
   expect(problems).toEqual([]);

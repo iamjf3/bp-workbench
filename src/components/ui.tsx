@@ -56,7 +56,6 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
         <rect x="14" y="14" width="7" height="7" rx="1.4" />
       </>
     ),
-    home: <path d="M3 11 12 3l9 8v10h-6v-6H9v6H3V11Z" />,
     board: (
       <>
         <rect x="3" y="3" width="5" height="18" rx="1.4" />

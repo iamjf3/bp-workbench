@@ -61,7 +61,7 @@ export function TrackerWorkspace({
   }, [userId, onChanged, onSignedOut, attempt]);
 
   useEffect(() => {
-    if (tracker && card) tracker.showProposal(card.id);
+    if (tracker && card) void tracker.showProposal(card.id);
   }, [tracker, card]);
 
   if (tracker)

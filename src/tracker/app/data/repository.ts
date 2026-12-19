@@ -34,7 +34,7 @@ export interface LocalRepository extends DataRepository {
 }
 
 export type Collection = keyof AppData;
-const COLLECTIONS: Collection[] = ['employees', 'categories', 'tags', 'proposals', 'tasks', 'agreements', 'scoringVersions', 'settings', 'meta'];
+const COLLECTIONS: Collection[] = ['employees', 'categories', 'tags', 'proposals', 'tasks', 'agreements', 'sources', 'scoringVersions', 'settings', 'meta'];
 
 /** `live` connected · `connecting` first attempt or reconnecting · `offline` server unreachable · `local` browser-only build. */
 export type LiveStatus = 'live' | 'connecting' | 'offline' | 'local';

@@ -1,8 +1,13 @@
-import { addDays, diffDays, isValidISO } from './dates';
+import { addDays, diffDays, fmtDate, isValidISO } from './dates';
 import type { Agreement, Employee, ISODate, LtaPerson, LtaRole } from './types';
 
 /**
- * Long-term agreement (LTA) rules shared by the LTAs page, Analytics and the store.
+ * Price agreement and long-term agreement (LTA) rules shared by the Price agreements page,
+ * Analytics and the store.
+ *
+ * A price agreement runs at least 6 months, from the day it was received to its expiration. One
+ * running 12 months or more, or with no end date, is an LTA; a shorter one can be marked as an LTA
+ * by hand. Only LTAs count toward the yearly goal.
  *
  * Status is always derived from the dates, never stored, so it can't go stale:
  *   expired   the end date has passed
@@ -42,9 +47,100 @@ export function roleOf(p: LtaPerson) {
   return p.employeeId ? null : LTA_ROLES.find((r) => r.id === p.role) ?? LTA_ROLES[0];
 }
 
-/** LTAs count toward the yearly goal unless someone unchecked it. */
-export function countsTowardGoal(a: Pick<Agreement, 'countsTowardGoal'>): boolean {
+/** Shortest price agreement, in months. */
+export const MIN_TERM_MONTHS = 6;
+/** A term this long or longer makes an agreement an LTA. */
+export const LTA_TERM_MONTHS = 12;
+
+type Term = Pick<Agreement, 'signedDate' | 'expiresDate'>;
+
+/**
+ * Last day of a term of whole months from `start` (the day before the same date that many months
+ * later). A date the later month doesn't have, such as Feb 29 or Aug 31, rolls to the 1st after it.
+ */
+export function termEndMonths(start: ISODate, months: number): ISODate | null {
+  if (!isValidISO(start)) return null;
+  const total = Number(start.slice(0, 4)) * 12 + Number(start.slice(5, 7)) - 1 + months;
+  const y = Math.floor(total / 12);
+  const m = (total % 12) + 1;
+  let same = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}${start.slice(7)}`;
+  if (!isValidISO(same)) same = m === 12 ? `${y + 1}-01-01` : `${String(y).padStart(4, '0')}-${String(m + 1).padStart(2, '0')}-01`;
+  return addDays(same, -1);
+}
+
+/** End date for a term of whole years from the received date (the day before the anniversary). */
+export function termEnd(signed: ISODate, years: number): ISODate | null {
+  return termEndMonths(signed, years * 12);
+}
+
+/** Whether the term covers at least `months` whole months. No end date always does. */
+export function runsAtLeast(a: Term, months: number): boolean {
+  if (!a.expiresDate) return true;
+  const end = termEndMonths(a.signedDate, months);
+  return !!end && a.expiresDate >= end;
+}
+
+/** Whole months the term covers; null with no end date. */
+export function termMonths(a: Term): number | null {
+  if (!a.expiresDate) return null;
+  if (!isValidISO(a.signedDate) || a.expiresDate < a.signedDate) return 0;
+  let n = (Number(a.expiresDate.slice(0, 4)) - Number(a.signedDate.slice(0, 4))) * 12 + Number(a.expiresDate.slice(5, 7)) - Number(a.signedDate.slice(5, 7));
+  while (n > 0 && !runsAtLeast(a, n)) n--;
+  while (runsAtLeast(a, n + 1)) n++;
+  return n;
+}
+
+/** "8 mo", "1 yr", "2.5 yr" or "No end date". */
+export function termLabel(a: Term): string {
+  const n = termMonths(a);
+  if (n == null) return 'No end date';
+  if (n < 1) return 'Under 1 mo';
+  if (n < 12) return `${n} mo`;
+  return `${Number((n / 12).toFixed(1))} yr`;
+}
+
+/** Runs 12 months or more, so it is an LTA whatever the toggle says. */
+export function isLongTerm(a: Term): boolean {
+  return runsAtLeast(a, LTA_TERM_MONTHS);
+}
+
+/** An LTA: 12 months or more, or marked as one by hand. */
+export function isLta(a: Term & Pick<Agreement, 'lta'>): boolean {
+  return isLongTerm(a) || a.lta === true;
+}
+
+/** Shorter than a price agreement may be. Older records can be; new and changed dates can't. */
+export function underMinimum(a: Term): boolean {
+  return !runsAtLeast(a, MIN_TERM_MONTHS);
+}
+
+/** Whether the goal checkbox is on. Only LTAs count, so see countsTowardGoal. */
+export function goalChecked(a: Pick<Agreement, 'countsTowardGoal'>): boolean {
   return a.countsTowardGoal !== false;
+}
+
+/** LTAs count toward the yearly goal unless someone unchecked it. Other price agreements never do. */
+export function countsTowardGoal(a: Term & Pick<Agreement, 'lta' | 'countsTowardGoal'>): boolean {
+  return isLta(a) && goalChecked(a);
+}
+
+/**
+ * What stops an agreement from being saved, as messages. The editor and the spreadsheet import
+ * both use it. `checkTerm` is off when an older record is saved with its dates unchanged.
+ */
+export function agreementIssues(
+  v: { supplier: string; partNumbers: string[]; owner: LtaPerson | null | undefined; signedDate: string | null; expiresDate: string | null },
+  checkTerm = true,
+): string[] {
+  const out: string[] = [];
+  if (!v.supplier.trim()) out.push('Add the supplier.');
+  if (!v.partNumbers.length) out.push('Add at least one part number.');
+  if (!v.owner?.name.trim()) out.push('Choose who owns this agreement.');
+  if (!v.signedDate || !isValidISO(v.signedDate)) out.push('Add the date it was received.');
+  else if (v.expiresDate && v.expiresDate < v.signedDate) out.push('The expiration date is before the received date.');
+  else if (checkTerm && v.expiresDate && underMinimum({ signedDate: v.signedDate, expiresDate: v.expiresDate }))
+    out.push(`Price agreements run at least ${MIN_TERM_MONTHS} months. Set the expiration to ${fmtDate(termEndMonths(v.signedDate, MIN_TERM_MONTHS), true)} or later.`);
+  return out;
 }
 
 export function fromEmployee(e: Employee): LtaPerson {
@@ -79,14 +175,14 @@ export function isLink(ref: string): boolean {
 }
 
 /**
- * Goal progress for a calendar year: signed so far, and where an even pace would be by `asOf`.
- * Past years use the whole year; future years expect nothing yet. LTAs that don't count toward the
- * goal are left out and reported as `offGoal`.
+ * Goal progress for a calendar year: LTAs received so far, and where an even pace would be by
+ * `asOf`. Past years use the whole year; future years expect nothing yet. LTAs that don't count
+ * toward the goal are left out and reported as `offGoal`; other price agreements aren't counted.
  */
 export function goalProgress(list: Agreement[], year: number, goal: number, today: ISODate) {
   const start = `${year}-01-01`;
   const end = `${year}-12-31`;
-  const made = signedBetween(list, start, end);
+  const made = signedBetween(list, start, end).filter(isLta);
   const signed = made.filter(countsTowardGoal).length;
   const asOf = today < start ? null : today > end ? end : today;
   const yearDays = diffDays(start, end) + 1;
@@ -175,13 +271,16 @@ export function tallyPeople(list: Agreement[], employees: Employee[]): PersonTal
   });
 }
 
-export const TERM_PRESETS = [1, 2, 3, 5];
+/** Term buttons in the editor, in months. */
+export const TERM_PRESETS = [6, 12, 24, 36, 60];
 
-/** End date for a term of whole years from the signed date (the day before the anniversary). */
-export function termEnd(signed: ISODate, years: number): ISODate | null {
-  if (!isValidISO(signed)) return null;
-  const y = Number(signed.slice(0, 4)) + years;
-  let anniversary = `${y}${signed.slice(4)}`;
-  if (!isValidISO(anniversary)) anniversary = `${y}-03-01`; // Feb 29 → Mar 1 in non-leap years
-  return addDays(anniversary, -1);
+/** "6 mo", "1 yr". */
+export const presetLabel = (months: number) => (months < 12 ? `${months} mo` : `${months / 12} yr`);
+
+/** True for "yes", "y", "true", "1", "x", "LTA"; false for "no", "n", "false", "0" or blank; null otherwise. */
+export function parseYesNo(raw: string): boolean | null {
+  const s = raw.trim().toLowerCase();
+  if (!s || ['no', 'n', 'false', '0', '-'].includes(s)) return false;
+  if (['yes', 'y', 'true', '1', 'x', 'lta', '✓', 'checked'].includes(s)) return true;
+  return null;
 }

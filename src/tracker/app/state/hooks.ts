@@ -1,6 +1,7 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { ltaGoalOf } from '../domain/goals';
-import type { Category, CategoryId, ComplexityConfig, Employee, Goal, Tag } from '../domain/types';
+import { isLta } from '../domain/lta';
+import type { Agreement, Category, CategoryId, ComplexityConfig, Employee, Goal, Tag } from '../domain/types';
 import { useActiveConfig, useData } from './store';
 
 function buildLookups(employees: Employee[], categories: Category[], tags: Tag[], config: ComplexityConfig) {
@@ -64,4 +65,10 @@ export function useMediaQuery(query: string): boolean {
 /** The LTA goal. Use `goalTarget(goal, year)` for a year's number. */
 export function useLtaGoal(): Goal {
   return useData((d) => ltaGoalOf(d.settings));
+}
+
+/** Price agreements that are LTAs (12 months or more, or marked by hand). LTA analytics use only these. */
+export function useLtas(): Agreement[] {
+  const all = useData((d) => d.agreements);
+  return useMemo(() => all.filter(isLta), [all]);
 }

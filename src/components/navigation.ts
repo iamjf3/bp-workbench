@@ -1,55 +1,58 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { isTrackerPage, TRACKER_PAGES, type TrackerPage } from "@/tracker/pages";
 
-export type WorkView =
-  | "dashboard"
-  | "proposals"
-  | "rfqs"
-  | "quotes"
-  | "suppliers"
-  | "inbox"
-  | "team"
-  | "people";
+const WORK_VIEWS = ["proposals", "rfqs", "quotes", "suppliers", "inbox", "people"] as const;
+export type WorkView = (typeof WORK_VIEWS)[number];
 export type View = WorkView | TrackerPage;
-export type NavItem = { id: View; label: string; icon: string; managerOnly?: boolean };
+type PageLink = { id: View; label: string };
+export type NavItem = PageLink & { icon: string; managerOnly?: boolean; tabs?: PageLink[] };
 
-const tracker = (...ids: TrackerPage[]): NavItem[] =>
-  TRACKER_PAGES.filter((page) => ids.includes(page.id)).map((page) => ({ ...page }));
+const tracker = (id: TrackerPage) => TRACKER_PAGES.find((page) => page.id === id)!;
 
 export const NAVIGATION: { title: string; items: NavItem[] }[] = [
   {
-    title: "Your workspace",
+    title: "Work",
     items: [
-      { id: "dashboard", label: "Dashboard", icon: "home" },
+      tracker("overview"),
       { id: "proposals", label: "Proposals & BOMs", icon: "layers" },
-      { id: "inbox", label: "Inbox", icon: "inbox" },
+      tracker("tracker"),
+      tracker("board"),
+      tracker("analytics"),
     ],
   },
-  { title: "Tracker", items: tracker("overview", "board", "tracker", "ltas", "analytics") },
   {
     title: "Sourcing",
     items: [
-      { id: "rfqs", label: "RFQ by parts", icon: "send" },
-      { id: "quotes", label: "Quotes & agreements", icon: "quote" },
-      { id: "suppliers", label: "Suppliers", icon: "supplier" },
+      { id: "rfqs", label: "RFQs", icon: "send" },
+      {
+        id: "quotes",
+        label: "Pricing",
+        icon: "quote",
+        tabs: [{ id: "quotes", label: "Quotes & prices" }, tracker("ltas")],
+      },
+      {
+        id: "suppliers",
+        label: "Suppliers",
+        icon: "supplier",
+        tabs: [{ id: "suppliers", label: "Suppliers" }, tracker("sources")],
+      },
     ],
   },
   {
     title: "Manage",
     items: [
-      { id: "team", label: "Team overview", icon: "team", managerOnly: true },
-      { id: "people", label: "People & roles", icon: "settings", managerOnly: true },
-      ...tracker("config", "about"),
+      { id: "people", label: "People & roles", icon: "team", managerOnly: true },
+      tracker("config"),
     ],
   },
 ];
-const WORK_VIEWS = NAVIGATION.flatMap((section) => section.items).map((item) => item.id);
+const menuItems = NAVIGATION.flatMap((section) => section.items);
 
 /**
  * Each page has its own address (#/board, #/proposals/<id>/<bom>), so reloading, the back button
  * and links work. The tracker reads the rest of its own addresses, such as #/tracker/<type>.
  */
-let last = "#/dashboard";
+let last = "#/overview";
 function currentHash() {
   // Anything else, such as a link to a heading, stays on the current page.
   if (window.location.hash.startsWith("#/")) last = window.location.hash;
@@ -61,11 +64,17 @@ function subscribe(listener: () => void) {
 }
 
 export function useLocation() {
-  const hash = useSyncExternalStore(subscribe, currentHash, () => "#/dashboard");
+  const hash = useSyncExternalStore(subscribe, currentHash, () => "#/overview");
   const [first, ...rest] = hash.slice(2).split("?")[0].split("/").map(decode);
-  const view = WORK_VIEWS.find((id) => id === first) ?? "dashboard";
+  useEffect(() => {
+    if (first === "team") window.location.replace("#/overview?view=team");
+  }, [first]);
+  const view = isTrackerPage(first) ? first : (WORK_VIEWS.find((id) => id === first) ?? "overview");
+  const menuItem = menuItems.find(
+    (item) => item.id === view || item.tabs?.some((tab) => tab.id === view),
+  );
   const [proposalId = null, bomId = null] = view === "proposals" ? rest : [];
-  return { view, proposalId, bomId, trackerPage: isTrackerPage(view) ? view : null };
+  return { view, menuItem, proposalId, bomId, trackerPage: isTrackerPage(view) ? view : null };
 }
 
 function decode(part: string) {

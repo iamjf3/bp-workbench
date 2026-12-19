@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUDIT_RULES, readiness, runAuditChecks } from "../../src/domain/auditChecks";
+import { AUDIT_RULES, readiness, runAuditChecks, type Finding } from "../../src/domain/auditChecks";
 import { buildAuditPackage, PACKAGE_FOLDERS, safeName } from "../../src/domain/auditPackage";
 import type { AuditSnapshot } from "../../src/shared/audit";
 import type { BomItem, Quote, Supplier } from "../../src/shared/contracts";
@@ -174,6 +174,9 @@ function snapshot(
   };
 }
 const checks = (value: AuditSnapshot) => runAuditChecks(value).map((row) => row.check);
+const find = (value: AuditSnapshot, check: string): Finding | undefined =>
+  runAuditChecks(value).find((row) => row.check === check);
+const severity = (value: AuditSnapshot, check: string) => find(value, check)?.severity;
 
 describe("audit readiness checks", () => {
   it("passes a complete, consistent record", () => {
@@ -277,8 +280,11 @@ describe("audit readiness checks", () => {
       exclusionCheckedOn: "2025-06-01",
     };
     expect(checks(value)).toContain("S07");
+    // Screening is settled before award: never a blocker for the bid.
+    expect(severity(value, "S07")).toBe("info");
     value.suppliers[0].exclusionResult = "ACTIVE_EXCLUSION";
-    expect(runAuditChecks(value).find((row) => row.check === "S05")?.severity).toBe("blocker");
+    expect(severity(value, "S05")).toBe("warning");
+    expect(readiness(runAuditChecks(value)).blockers).toBe(0);
   });
 
   it("requires an independent review of the current BOM version", () => {
@@ -323,6 +329,122 @@ describe("audit readiness checks", () => {
     expect(checks(snapshot({}, { selectedCost: null }))).toContain("A14");
   });
 
+  it("blocks only what the submission needs", () => {
+    // Questions an evaluator may ask, not blockers.
+    const questions = snapshot(
+      {},
+      {
+        selectionReason: "",
+        sourcingBasis: "SOLE_SOURCE",
+        analysisMethod: "",
+      },
+    );
+    questions.quotes[0] = {
+      ...questions.quotes[0],
+      evidenceReference: "",
+      issuedDate: "2026-11-25",
+      supplierReceivedOn: "2026-11-21",
+    };
+    questions.suppliers[0] = { ...questions.suppliers[0], evidenceNote: "" };
+    const findings = runAuditChecks(questions);
+    for (const check of ["C05", "C14", "P01", "Q06", "Q12"])
+      expect(findings.find((row) => row.check === check)?.severity).toBe("warning");
+    expect(findings.find((row) => row.check === "S03")?.severity).toBe("info");
+    expect(readiness(findings).state).toBe("REVIEW_REQUIRED");
+    // A Buy line with no price, or one whose price can't be used, still blocks.
+    expect(severity(snapshot({}, { selectedQuoteId: null, selectedCost: null }), "A04")).toBe(
+      "blocker",
+    );
+    const expired = snapshot({}, { selectedCost: null });
+    expired.quotes[0].validThrough = "2026-11-30";
+    expect(severity(expired, "Q03")).toBe("blocker");
+    // A Make line's leftover price isn't in the total.
+    expect(severity(snapshot({}, { sourceType: "MAKE" }), "A06")).toBe("warning");
+    // The due date is the team's own; the contract is part of the submission.
+    const due = snapshot();
+    due.proposal.materialDueDate = null;
+    expect(severity(due, "A01")).toBe("warning");
+    due.proposal.contractId = null;
+    expect(severity(due, "A01")).toBe("blocker");
+  });
+
+  it("names the reason a selected price can't be used, once", () => {
+    const held = snapshot({}, { selectedCost: null });
+    held.suppliers[0] = { ...held.suppliers[0], eligibility: "ON_HOLD" };
+    const found = checks(held);
+    expect(found).toContain("S02");
+    expect(found).not.toContain("A14");
+    expect(severity(held, "S02")).toBe("blocker");
+  });
+
+  it("makes the pricing date and price analysis blockers when certified data likely applies", () => {
+    const value = snapshot({}, { analysisMethod: "" });
+    value.proposal.pricingAsOf = null;
+    expect(severity(value, "T01")).toBe("warning");
+    expect(severity(value, "P01")).toBe("warning");
+    value.proposal.bidType = "SOLE_SOURCE";
+    value.boms[0].proposalAmount = "3000000.00";
+    expect(severity(value, "T01")).toBe("blocker");
+    expect(severity(value, "P01")).toBe("blocker");
+  });
+
+  it("doesn't ask for the goal and source narratives, which were removed", () => {
+    const required = snapshot();
+    required.boms[0] = {
+      ...required.boms[0],
+      proposalAmount: "1000000.00",
+      goalMethod: "",
+      sourceMethod: "",
+    };
+    expect(checks(required).some((check) => check.includes("methods"))).toBe(false);
+  });
+
+  it("says where each finding is fixed", () => {
+    const details = snapshot();
+    details.proposal.solicitationReference = "";
+    expect(find(details, "A15")?.fix).toEqual({ tab: "details", dialog: "proposal" });
+    expect(find(snapshot({}, { selectionReason: "" }), "C05")?.fix).toEqual({
+      tab: "work",
+      bomId: "b1",
+      itemId: "i1",
+      dialog: "compare",
+    });
+    expect(find(snapshot({}, { commodityCode: "" }), "A07")?.fix).toMatchObject({
+      itemId: "i1",
+      dialog: "item",
+    });
+    const held = snapshot({}, { selectedCost: null });
+    held.suppliers[0] = { ...held.suppliers[0], eligibility: "ON_HOLD" };
+    expect(find(held, "S02")?.fix).toEqual({
+      tab: "work",
+      bomId: "b1",
+      itemId: "i1",
+      supplierId: "s1",
+      dialog: "supplier",
+    });
+    const screening = snapshot();
+    screening.suppliers[0] = { ...screening.suppliers[0], exclusionCheckedOn: null };
+    expect(find(screening, "S06")?.fix).toEqual({ supplierId: "s1", dialog: "supplier" });
+    const stale = snapshot();
+    stale.reviews[0].bomVersion = 3;
+    expect(find(stale, "R01")?.fix).toEqual({ tab: "work", bomId: "b1", anchor: "review" });
+    const self = snapshot();
+    self.reviews[0].reviewerId = "u1";
+    expect(find(self, "R02")?.fix).toEqual({ tab: "reviews", bomId: "b1" });
+    const empty = snapshot();
+    empty.boms[0].items = [];
+    expect(find(empty, "A02")?.fix).toEqual({ tab: "work", bomId: "b1", dialog: "item" });
+    expect(find(snapshot({ boms: [] }), "A02")?.fix).toEqual({ tab: "work", dialog: "bom" });
+    const unknown = snapshot();
+    unknown.suppliers[0] = { ...unknown.suppliers[0], businessSize: "UNKNOWN" };
+    expect(find(unknown, "B-size-unknown")?.fix).toEqual({
+      tab: "sbplan",
+      bomId: "b1",
+      supplierId: "s1",
+      dialog: "supplier",
+    });
+  });
+
   it("writes its thresholds into one rules object", () => {
     expect(AUDIT_RULES.smallBusinessPlanThresholdCents).toBe(900_000_00);
     expect(AUDIT_RULES.rulesVersion).toMatch(/^\d{4}-\d{2}-\d{2}$/);
@@ -342,6 +464,9 @@ describe("audit package", () => {
     expect(text).toContain("ORIGINAL DOCUMENT NOT INCLUDED");
     expect(text).toContain("01_SUBCONTRACTING_GOALS.docx");
     expect(text).not.toMatch(/DCMA approved|DCAA certified|audit guaranteed|100% compliant/i);
+    // Counts and labels use the bid-side severities.
+    expect(text).toMatch(/\d+ blockers, \d+ questions, \d+ notes/);
+    expect(text).toContain('"Question","T01",');
     expect(result.findings.some((row) => row.check === "T01")).toBe(true);
     // The manifest's digest of the readme matches the readme's bytes.
     const manifestAt = text.indexOf('{\n  "package"');

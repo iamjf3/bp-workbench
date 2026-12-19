@@ -233,8 +233,9 @@ export interface LtaPerson {
 export type LtaRole = 'scpm' | 'buyer' | 'other';
 
 /**
- * A long-term agreement (LTA) with a supplier. Only the record and where the signed agreement is
- * kept are tracked here; the agreement file itself is never stored in this app.
+ * A price agreement with a supplier, at least 6 months long. One running 12 months or more, or
+ * marked by hand, is a long-term agreement (LTA; see domain/lta). Only the record and where the
+ * signed agreement is kept are tracked here; the agreement file itself is never stored in this app.
  */
 export interface Agreement {
   id: string;
@@ -242,11 +243,15 @@ export interface Agreement {
   partNumbers: string[];
   owner: LtaPerson;
   collaborators: LtaPerson[];
-  /** Date the agreement was made (counts toward the yearly goal). */
+  /** Date the agreement was received. The term runs from here, and LTAs count toward that year's goal. */
   signedDate: ISODate;
-  /** Optional end date; past it the agreement shows as expired. */
+  /** Optional end date; past it the agreement shows as expired. None means it runs long-term. */
   expiresDate: ISODate | null;
-  /** False when it's tracked but doesn't count toward the yearly goal (e.g. a buyer's LTA). Missing means it counts. */
+  /** Marked as an LTA by hand although its term is under 12 months. */
+  lta?: boolean;
+  /** The program the agreement supports. */
+  program?: string;
+  /** False when an LTA is tracked but doesn't count toward the yearly goal (e.g. a buyer's LTA). Missing means it counts. */
   countsTowardGoal?: boolean;
   /** Link or folder path to where the agreement is saved. */
   fileRef: string;
@@ -256,6 +261,24 @@ export interface Agreement {
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
   createdBy: string;
+  source: 'seed' | 'user';
+}
+
+/**
+ * A supplier known to be able to supply a part. Lists every approved source for a part, including
+ * ones nothing has been bought from yet.
+ */
+export interface AltSource {
+  id: string;
+  partNumber: string;
+  supplier: string;
+  /** When the source was found or approved. */
+  addedDate: ISODate;
+  /** Name of the person who added it, filled in automatically. */
+  addedBy: string;
+  notes: string;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
   source: 'seed' | 'user';
 }
 
@@ -287,7 +310,7 @@ export interface Goal {
 export type CustomColumnType = 'text' | 'number' | 'date' | 'select' | 'checkbox';
 export type CustomValue = string | number | boolean | null;
 
-/** A team-defined column on the Proposal Tracker or the LTAs page. */
+/** A team-defined column on the Proposal Tracker or the Price agreements page. */
 export interface CustomColumn {
   id: string;
   name: string;
@@ -394,9 +417,9 @@ export interface Settings {
   ltaGoal: number;
   /** Before `goals` existed: LTA goals per person. Only read when upgrading. */
   ltaPersonGoals?: Record<string, number>;
-  /** Column names, order and visibility on the LTAs page. */
+  /** Column names, order and visibility on the Price agreements page. */
   ltaColumns?: ColumnLayout;
-  /** An LTA ending within this many days shows as expiring soon. */
+  /** An agreement ending within this many days shows as expiring soon. */
   ltaExpiringDays: number;
 }
 
@@ -429,6 +452,8 @@ export interface AppData {
   proposals: Proposal[];
   tasks: ActionTask[];
   agreements: Agreement[];
+  /** Alternate sources: suppliers that can supply a part. */
+  sources: AltSource[];
   /** All complexity configuration versions; the highest version is active. */
   scoringVersions: ComplexityConfig[];
   settings: Settings;

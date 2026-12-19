@@ -3,7 +3,7 @@ import { fmtDate } from '../../domain/dates';
 import { goalTarget } from '../../domain/goals';
 import { countsTowardGoal, cumulativeByMonth, goalProgress, involves, ltaStatus, personKey, personName, signedBetween, tallyPeople } from '../../domain/lta';
 import type { Agreement } from '../../domain/types';
-import { useLookups, useLtaGoal } from '../../state/hooks';
+import { useLookups, useLtaGoal, useLtas } from '../../state/hooks';
 import { useData } from '../../state/store';
 import { navigate } from '../../state/ui';
 import { LineChart } from '../../ui/charts';
@@ -14,14 +14,15 @@ import { DataTable, KpiTile, NoData, Panel, SectionTitle, periodLabel } from './
 const SIGNED_COLOR = '#1F3F66';
 const PACE_COLOR = '#8A929D';
 
+/** The Price agreements page, showing LTAs only. */
 function openLtas(query: Record<string, string> = {}) {
-  navigate('ltas', query);
+  navigate('ltas', { kind: 'lta', ...query });
 }
 
 /** Team view: goal progress for the selected year, who made LTAs in the period, and what is expiring. */
 export function TeamLtaSection({ scope }: { scope: AnalyticsScope }) {
   const L = useLookups();
-  const all = useData((d) => d.agreements);
+  const all = useLtas();
   const ltaGoal = useLtaGoal();
   const windowDays = useData((d) => d.settings.ltaExpiringDays);
   const { year, today, period } = scope;
@@ -117,7 +118,7 @@ function ExpirationWatch({ rows, windowDays }: { rows: Agreement[]; windowDays: 
       ) : (
         <NoData>Nothing has expired or ends within {windowDays} days.</NoData>
       )}
-      {rows.length > shown.length && <p className="muted small lta-panel-sub">{rows.length - shown.length} more on the LTAs page.</p>}
+      {rows.length > shown.length && <p className="muted small lta-panel-sub">{rows.length - shown.length} more on the Price agreements page.</p>}
     </Panel>
   );
 }
@@ -125,7 +126,7 @@ function ExpirationWatch({ rows, windowDays }: { rows: Agreement[]; windowDays: 
 /** Individual view: the person's LTAs as owner and collaborator. */
 export function IndividualLtaSection({ scope, employeeId }: { scope: AnalyticsScope; employeeId: string }) {
   const L = useLookups();
-  const all = useData((d) => d.agreements);
+  const all = useLtas();
   const windowDays = useData((d) => d.settings.ltaExpiringDays);
   const { period, today } = scope;
   const key = `emp:${employeeId}`;

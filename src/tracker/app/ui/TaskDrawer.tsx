@@ -4,7 +4,7 @@ import type { ActionTask } from '../domain/types';
 import { useLookups } from '../state/hooks';
 import { store, useData } from '../state/store';
 import { closeProposal } from '../state/ui';
-import { toggleComplete, undoable } from './actions';
+import { toggleComplete } from './actions';
 import { askDelete } from './DeleteDialog';
 import { IconCheck, IconTrash, IconX } from './icons';
 import { Button, Drawer, Field, IconButton, Select, cx } from './primitives';

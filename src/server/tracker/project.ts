@@ -316,6 +316,7 @@ export function toAppData(users: Person[], proposals: ProposalRow[], catalog: Ca
     proposals: cards,
     tasks,
     agreements: list("agreements"),
+    sources: list("sources"),
     scoringVersions: catalog.scoringVersions,
     settings: catalog.settings,
     meta: {

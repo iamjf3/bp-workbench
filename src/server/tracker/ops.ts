@@ -1,10 +1,13 @@
 import type { User } from "@prisma/client";
 import { z } from "zod";
 import { same } from "@/tracker/app/domain/merge";
+import { agreementIssues } from "@/tracker/app/domain/lta";
 import { validateScoringConfig } from "@/tracker/app/domain/scoring";
+import { sourceIssues } from "@/tracker/app/domain/sources";
 import type {
   ActionTask,
   Agreement,
+  AltSource,
   Category,
   ComplexityConfig,
   Employee,
@@ -314,7 +317,14 @@ export async function removeCard(tx: Tx, user: User, id: string): Promise<null> 
 
 /* ───────── Records kept only for the tracker ───────── */
 
-type StoredName = "tasks" | "agreements" | "employees" | "tags" | "categories" | "scoringVersions";
+type StoredName =
+  | "tasks"
+  | "agreements"
+  | "sources"
+  | "employees"
+  | "tags"
+  | "categories"
+  | "scoringVersions";
 const where = (collection: string, id: string) => ({ collection_id: { collection, id } });
 async function put(tx: Tx, collection: string, id: string, value: unknown) {
   await tx.trackerRecord.upsert({
@@ -432,8 +442,11 @@ async function saveAgreement(tx: Tx, user: User, op: TrackerOp) {
           );
         return;
       }
-      if (next.expiresDate && next.expiresDate < next.signedDate)
-        throw new AppError("The expiration date is before the date the LTA was made.");
+      // The editor's rules. An older agreement under 6 months can still change as long as its dates don't.
+      const termChanged =
+        !was || was.signedDate !== next.signedDate || was.expiresDate !== next.expiresDate;
+      const issue = agreementIssues(next, termChanged)[0];
+      if (issue) throw new AppError(issue);
       const added = [next.owner, ...next.collaborators].map((who) => who.employeeId);
       assertPeople(known, added);
       return {
@@ -443,6 +456,35 @@ async function saveAgreement(tx: Tx, user: User, op: TrackerOp) {
         createdById: was ? was.createdById : user.id,
         createdBy:
           was?.createdBy ?? known.find((who) => who.id === user.id)?.displayName ?? user.name,
+      };
+    },
+  );
+}
+
+/** Anyone may add an alternate source; the person who added it or a manager may change it. */
+async function saveSource(tx: Tx, user: User, op: TrackerOp) {
+  type Source = AltSource & { createdById?: string };
+  const all = await tx.trackerRecord.findMany({ where: { collection: "sources" } });
+  const others = all.map((record) => record.value as unknown as Source);
+  const known = await people(tx, await loadCatalog(tx, ["employees"]));
+  return saveRecord<Source>(
+    tx,
+    user,
+    op,
+    "ALT_SOURCE",
+    others.find((value) => value.id === op.id) ?? null,
+    (was, next) => {
+      if (was && was.createdById !== user.id && !isManager(user))
+        throw refuse("Only the person who added this source or a manager can change it.");
+      if (!next) return;
+      const issue = sourceIssues({ ...next, id: op.id }, others)[0];
+      if (issue) throw new AppError(issue, issue.includes("already listed") ? 409 : 400);
+      return {
+        ...next,
+        id: op.id,
+        source: "user",
+        createdById: was ? was.createdById : user.id,
+        addedBy: was?.addedBy ?? known.find((who) => who.id === user.id)?.displayName ?? user.name,
       };
     },
   );
@@ -569,6 +611,8 @@ function applyOne(tx: Tx, user: User, op: TrackerOp): Promise<unknown> {
       return saveTask(tx, user, op);
     case "agreements":
       return saveAgreement(tx, user, op);
+    case "sources":
+      return saveSource(tx, user, op);
     case "categories":
       return saveCategory(tx, user, op);
     case "tags":
@@ -587,7 +631,8 @@ function applyOne(tx: Tx, user: User, op: TrackerOp): Promise<unknown> {
 /** The record as it stands, for a browser whose change was refused. */
 async function currentValue(tx: Tx, op: TrackerOp): Promise<unknown> {
   if (op.c === "proposals") return (await loadCard(tx, op.id))?.card ?? null;
-  if (op.c === "tasks" || op.c === "agreements") return stored(tx, op.c, op.id);
+  if (op.c === "tasks" || op.c === "agreements" || op.c === "sources")
+    return stored(tx, op.c, op.id);
   const catalog = await loadCatalog(tx, [op.c]);
   if (op.c === "settings") return catalog.settings;
   if (op.c === "employees")

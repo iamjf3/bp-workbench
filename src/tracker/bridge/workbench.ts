@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Workspace } from "@/shared/contracts";
-import type { ActionTask, Agreement, Employee, Proposal } from "../app/domain/types";
+import type { ActionTask, Agreement, AltSource, Employee, Proposal } from "../app/domain/types";
 import { UNASSIGNED_ID } from "./protocol";
 
 /** What the tracker's screens can use from the workbench around them. */
@@ -39,7 +39,8 @@ export function whyNotDelete(
   record:
     | { kind: "proposal"; value: Proposal }
     | { kind: "task"; value: ActionTask & { createdById?: string } }
-    | { kind: "agreement"; value: Agreement & { createdById?: string } },
+    | { kind: "agreement"; value: Agreement & { createdById?: string } }
+    | { kind: "source"; value: AltSource & { createdById?: string } },
 ): string | null {
   const data = context?.data;
   if (!data) return null;
@@ -56,6 +57,11 @@ export function whyNotDelete(
     const t = record.value;
     if (!manager && ![t.createdById, t.assigneeId, ...t.collaboratorIds].includes(me))
       return "Only the people on it or a manager can delete it.";
+    return null;
+  }
+  if (record.kind === "source") {
+    if (!manager && record.value.createdById !== me)
+      return "Only the person who added it or a manager can delete it.";
     return null;
   }
   const a = record.value;

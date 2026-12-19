@@ -7,17 +7,16 @@ import type { ActionResult, Workspace } from "@/shared/contracts";
 import { watchForChanges } from "@/shared/live";
 import { refreshTracker, TrackerWorkspace } from "@/tracker/tracker-workspace";
 import {
-  Dashboard,
   InboxPage,
   ProposalList,
   ProposalWorkspace,
   QuotesPage,
   RfqPage,
   SuppliersPage,
-  TeamPage,
 } from "./workspace-pages";
 import { WorkspaceDialogs, type DialogState } from "./workspace-dialogs";
 import { PeoplePage } from "./people";
+import { SlideGroup } from "./motion";
 import { go, NAVIGATION, useLocation, type NavItem, type View } from "./navigation";
 import { BrandLockup, BrandMark, Icon } from "./ui";
 
@@ -37,12 +36,10 @@ export type PageProps = {
 function Navigation({
   view,
   manager,
-  unread,
   onSelect,
 }: {
   view: View;
   manager: boolean;
-  unread: number;
   onSelect: (view: View) => void;
 }) {
   const nav = useRef<HTMLElement>(null);
@@ -72,15 +69,10 @@ function Navigation({
     >
       <Icon name={icon} />
       <span>{label}</span>
-      {id === "inbox" && unread ? (
-        <span className="unread-count" aria-label={`${unread} unread messages`}>
-          {unread > 99 ? "99+" : unread}
-        </span>
-      ) : null}
     </button>
   );
   return (
-    <nav ref={nav}>
+    <nav ref={nav} aria-label="Workspace">
       <span
         className={`nav-indicator${animate ? "" : " no-anim"}`}
         aria-hidden="true"
@@ -100,11 +92,39 @@ function Navigation({
   );
 }
 
+function SectionTabs({
+  item,
+  view,
+  onSelect,
+}: {
+  item: NavItem;
+  view: View;
+  onSelect: (view: View) => void;
+}) {
+  return (
+    <nav className="section-tabs" aria-label={item.label}>
+      <SlideGroup active={view} variant="underline" className="workspace-tabs">
+        {item.tabs?.map(({ id, label }) => (
+          <button
+            key={id}
+            type="button"
+            data-active={view === id}
+            aria-current={view === id ? "page" : undefined}
+            onClick={() => onSelect(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </SlideGroup>
+    </nav>
+  );
+}
+
 export function Workbench() {
   const router = useRouter();
   const [data, setData] = useState<Workspace | null>(null);
   const [loadError, setLoadError] = useState("");
-  const { view, proposalId, bomId, trackerPage } = useLocation();
+  const { view, menuItem, proposalId, bomId, trackerPage } = useLocation();
   const [card, setCard] = useState<{ id: string } | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   // An open form keeps the data it opened with. Saving it after someone else changed the record is
@@ -284,6 +304,9 @@ export function Workbench() {
   const bom = data.boms.find((row) => row.id === bomId);
   const unread = data.notifications.filter((row) => !row.read).length;
   const manager = data.user.role === "MANAGER";
+  const tabs = menuItem?.tabs ? (
+    <SectionTabs item={menuItem} view={view} onSelect={navigate} />
+  ) : null;
   return (
     <div className="app-shell">
       <a
@@ -313,7 +336,7 @@ export function Workbench() {
           prefetch={false}
           onClick={(event) => {
             event.preventDefault();
-            navigate("dashboard");
+            navigate("overview");
           }}
         >
           <BrandLockup />
@@ -330,7 +353,8 @@ export function Workbench() {
           <button
             className="topbar-inbox icon-button"
             type="button"
-            aria-label={`Open inbox, ${unread} unread messages`}
+            aria-label={`Inbox, ${unread} unread`}
+            aria-current={view === "inbox" ? "page" : undefined}
             onClick={() => navigate("inbox")}
           >
             <Icon name="inbox" />
@@ -365,7 +389,7 @@ export function Workbench() {
         </div>
       </header>
       <aside className={`sidebar${mobileMenu ? " is-open" : ""}`} aria-label="Workspace navigation">
-        <Navigation view={view} manager={manager} unread={unread} onSelect={navigate} />
+        <Navigation view={menuItem?.id ?? view} manager={manager} onSelect={navigate} />
         <div className="sidebar-bottom">
           <div className="local-boundary">
             <Icon name="shield" size={17} />
@@ -401,6 +425,7 @@ export function Workbench() {
       ) : null}
       {trackerPage ? (
         <main id="main-content" className="main-content is-tracker" tabIndex={-1}>
+          {tabs}
           <TrackerWorkspace
             data={data}
             openProposal={openProposal}
@@ -412,12 +437,12 @@ export function Workbench() {
         </main>
       ) : (
         <main id="main-content" className={`main-content view-${view}`} tabIndex={-1}>
+          {tabs}
           {loadError ? (
             <div className="notice error" role="alert">
               {loadError}
             </div>
           ) : null}
-          {view === "dashboard" ? <Dashboard {...props} /> : null}
           {view === "proposals" ? (
             proposal ? (
               <ProposalWorkspace
@@ -435,7 +460,6 @@ export function Workbench() {
           {view === "quotes" ? <QuotesPage {...props} /> : null}
           {view === "suppliers" ? <SuppliersPage {...props} /> : null}
           {view === "inbox" ? <InboxPage {...props} /> : null}
-          {view === "team" && manager ? <TeamPage {...props} /> : null}
           {view === "people" && manager ? <PeoplePage {...props} /> : null}
         </main>
       )}

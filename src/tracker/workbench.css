@@ -104,6 +104,13 @@
 }
 
 @media (max-width: 820px) {
+  .bpt-embedded :is(.page-ltas, .page-sources) .page-actions {
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+  }
+  .bpt-embedded :is(.page-ltas, .page-sources) .page-actions .btn {
+    flex: 1 0 auto;
+  }
   .bpt .tracker-toolbar {
     padding: 0 var(--sp-4);
   }
@@ -158,6 +165,19 @@
   .bpt .tracker-notice {
     padding-inline: var(--sp-4);
   }
+}
+
+.bpt-embedded .about-link {
+  display: flex;
+  justify-content: center;
+  padding-bottom: var(--sp-5);
+  font-size: var(--fs-sm);
+}
+.bpt-embedded .about-link a {
+  padding: 10px 14px;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .bpt .about-workbench ul {

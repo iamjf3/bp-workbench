@@ -58,8 +58,13 @@ export function watchTracker(): () => void {
 /** Something was saved elsewhere in the workbench. */
 export const refreshTracker = () => void repository?.refresh();
 
-export function showProposal(id: string) {
-  const card = store.get(id);
+export async function showProposal(id: string) {
+  let card = store.get(id);
+  // The tracker may have loaded before this proposal was made: catch up, then open it.
+  if (!card && repository) {
+    await repository.refresh();
+    card = store.get(id);
+  }
   if (!card) return;
   if (getUI().route.path[0] === "tracker") navigate(`tracker/${card.category}`);
   openProposal(id);

@@ -22,7 +22,7 @@ import {
   IconTrash,
   IconX,
 } from './icons';
-import { Avatar, Button, CategoryChip, Drawer, Field, IconButton, Modal, Popover, Segmented, Select, TierBadge, cx, usePopover } from './primitives';
+import { Avatar, Button, CategoryChip, Drawer, Field, IconButton, Popover, Segmented, Select, TierBadge, cx, usePopover } from './primitives';
 import { TagPicker } from './TagPicker';
 import { CustomFieldInput, columnsFor } from './CustomColumns';
 import { SlideIndicator, useSlideIndicator } from './slide';

@@ -463,6 +463,67 @@ it("deletes an LTA nobody has priced against", async () => {
   expect((await trackerState(manager)).data!.agreements.find((a) => a.id === id)).toBeUndefined();
 });
 
+it("refuses new price agreements under 6 months unless the dates stay the same", async () => {
+  const now = new Date().toISOString();
+  const short = {
+    supplier: `${tag} Supplier`,
+    partNumbers: [`${tag}-SHORT`],
+    owner: { employeeId: analyst.id, name: analyst.name },
+    collaborators: [],
+    signedDate: day(-5),
+    expiresDate: day(60),
+    fileRef: "",
+    notes: "",
+    createdAt: now,
+    updatedAt: now,
+    createdBy: analyst.name,
+    source: "user",
+  };
+  const id = `lta-${randomUUID().slice(0, 8)}`;
+  const [refused] = await save(analyst, { c: "agreements", id, create: short });
+  expect(refused.refused).toMatch(/at least 6 months/);
+  const [saved] = await save(analyst, {
+    c: "agreements",
+    id,
+    create: { ...short, expiresDate: day(200), program: "Atlas", lta: true },
+  });
+  expect(saved.refused).toBeUndefined();
+  expect(saved.v).toMatchObject({ program: "Atlas", lta: true });
+});
+
+it("lists alternate sources with who added them, once per part and supplier", async () => {
+  const now = new Date().toISOString();
+  const source = {
+    partNumber: `${tag}-ALT`,
+    supplier: `${tag} Second Supplier`,
+    addedDate: day(-1),
+    addedBy: "Someone else",
+    notes: "",
+    createdAt: now,
+    updatedAt: now,
+    source: "seed",
+  };
+  const id = `src-${randomUUID().slice(0, 8)}`;
+  const [created] = await save(analyst, { c: "sources", id, create: source });
+  expect(created.refused).toBeUndefined();
+  expect(created.v).toMatchObject({
+    addedBy: expect.not.stringMatching(/Someone else/),
+    source: "user",
+  });
+  const [twice] = await save(peer, {
+    c: "sources",
+    id: `src-${randomUUID().slice(0, 8)}`,
+    create: { ...source, supplier: source.supplier.toUpperCase() },
+  });
+  expect(twice.refused).toMatch(/already listed/);
+  expect((await save(peer, { c: "sources", id, remove: true }))[0].refused).toMatch(
+    /Only the person who added/,
+  );
+  expect((await trackerState(manager)).data!.sources.some((s) => s.id === id)).toBe(true);
+  expect((await save(manager, { c: "sources", id, remove: true }))[0].refused).toBeUndefined();
+  expect((await trackerState(manager)).data!.sources.some((s) => s.id === id)).toBe(false);
+});
+
 it("keeps shared settings, types and scoring with managers", async () => {
   const { data } = await trackerState(analyst);
   const { settings, scoringVersions, categories } = data!;

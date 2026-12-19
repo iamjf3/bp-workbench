@@ -10,7 +10,7 @@
  *   node scripts/cloudflare.mjs deploy    apply migrations, build, and deploy to Cloudflare
  *   node scripts/cloudflare.mjs provision --email … --name … --role MANAGER|ANALYST
  *                                         add a person to the deployment's team list
- *   node scripts/cloudflare.mjs demo      fill an empty deployment with made-up demo work
+ *   node scripts/cloudflare.mjs demo      add or refresh the made-up demo work (DEMO-… records)
  *
  * Settings come from the environment; `npm run cf:*` also reads a git-ignored .env.cloudflare.
  * wrangler.jsonc is generated and git-ignored, because it names this deployment.

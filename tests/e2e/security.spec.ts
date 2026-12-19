@@ -108,9 +108,15 @@ test("choosing yourself from the team list opens the workspace", async ({ page }
   await expect(page.getByRole("heading", { name: "Who's working?" })).toBeVisible();
   await expect(page.getByText(/No password in this version/)).toBeVisible();
   await page.getByRole("button", { name: new RegExp(`${prefix} ui`) }).click();
-  await expect(page.getByRole("heading", { name: /Good to see you/ })).toBeVisible({
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible({
     timeout: 30_000,
   });
+  const menu = page.getByRole("navigation", { name: "Workspace", exact: true });
+  await expect(menu.getByRole("button", { name: "People & roles" })).toHaveCount(0);
+  await expect(menu.getByRole("button")).toHaveCount(9);
+  await expect(
+    page.getByRole("banner").getByRole("button", { name: "Inbox, 0 unread" }),
+  ).toBeVisible();
   expect(await db.session.count({ where: { userId: idOf[emails.ui] } })).toBe(1);
 });
 
