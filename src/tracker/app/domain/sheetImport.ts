@@ -88,7 +88,7 @@ function dateCell(raw: string, label: string, errors: string[]): ISODate | null 
   return d;
 }
 
-/* ───────── Price agreements ───────── */
+/* ───────── Price Agreements ───────── */
 
 export const AGREEMENT_FIELDS: SheetField[] = [
   { key: 'supplier', label: 'Supplier', aliases: ['supplier name', 'vendor', 'vendor name'], required: true },
@@ -155,7 +155,7 @@ export function planAgreements(
   };
 }
 
-/* ───────── Alternate sources ───────── */
+/* ───────── Alternate Sources ───────── */
 
 export const SOURCE_FIELDS: SheetField[] = [
   { key: 'part', label: 'Part number', aliases: ['part numbers', 'part', 'parts', 'pn', 'p n', 'part no', 'part #'], required: true },

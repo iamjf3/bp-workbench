@@ -1,17 +1,20 @@
 import type { AuditSnapshot } from "../shared/audit";
-import { ANALYSIS_METHODS, SOURCING_BASES, type Quote } from "../shared/contracts";
+import { SOURCING_BASES, type Quote } from "../shared/contracts";
 import {
   AUDIT_RULES,
+  PRICE_SOURCES,
   READINESS_TEXT,
   SEVERITY_TEXT,
+  arrivedOn,
   comparableQuotes,
+  pricingDate,
   quoteIndex,
   readiness,
   runAuditChecks,
   type AuditRules,
   type Finding,
 } from "./auditChecks";
-import { quoteCost } from "./commercial";
+import { quoteCost, undatedPrice } from "./commercial";
 import { csvDocument } from "./export";
 import { DEFAULT_TITLE, goalsTable, plansDocx, tablesCsv, typesTable } from "./planExport";
 import {
@@ -30,25 +33,19 @@ import { bytes, createZip, type ZipEntry } from "./zip";
 
 export const PACKAGE_FOLDERS = [
   ["00_INDEX_AND_README", "Start here: the index, readiness checklist, findings and manifest."],
-  ["01_PROPOSAL_AND_REQUIREMENTS", "Proposal details, solicitation, dates, notes and activity."],
+  ["01_PROPOSAL_AND_REQUIREMENTS", "Proposal details, dates, notes and activity."],
   ["02_BOM_AND_COST_BUILDUP", "Each priced BOM, one line per part, with the price used."],
   ["03_RFQS_AND_COMPETITION", "RFQs sent and the competition each line had."],
-  ["04_SUPPLIER_QUOTES", "Every quote recorded for the parts, and where each original belongs."],
-  ["05_LTAS_AND_HISTORICAL_PRICING", "Long-term agreements and historical prices relied on."],
-  [
-    "06_PRICE_ANALYSIS_AND_SOURCE_SELECTION",
-    "Why each source was chosen and how its price was found reasonable.",
-  ],
-  [
-    "07_SUPPLIER_ELIGIBILITY_AND_COMPLIANCE",
-    "Supplier eligibility, exclusion checks and size status.",
-  ],
+  ["04_SUPPLIER_QUOTES", "All price records and where each original supplier quote belongs."],
+  ["05_LTAS_AND_PO_HISTORY", "Price agreements and PO history for the parts."],
+  ["06_SOURCE_SELECTION", "How each Buy line was priced, its source and any note."],
+  ["07_SUPPLIERS", "Supplier business size, socioeconomic status and commodity codes."],
   [
     "08_SMALL_BUSINESS_SUBCONTRACTING_PLAN",
     "The FAR 52.219-9 goal tables and how they were built.",
   ],
   ["09_REVIEWS_APPROVALS_AND_CHANGE_HISTORY", "Reviews, approvals and the change history."],
-  ["10_PRICING_CUTOFF_AND_UPDATES", "The pricing date, submission and anything received after."],
+  ["10_PRICING_TIMELINE", "Kickoff, RFQs, quote receipts and reviews."],
 ] as const;
 
 export type AuditPackage = {
@@ -101,6 +98,7 @@ export async function buildAuditPackage(
   rules: AuditRules = AUDIT_RULES,
 ): Promise<AuditPackage> {
   const { proposal } = snapshot;
+  const asOf = pricingDate(snapshot);
   const at = new Date(snapshot.generatedAt);
   const stamp = snapshot.generatedAt.replace(/\.\d+Z$/, "Z");
   const day = stamp.slice(0, 10);
@@ -158,17 +156,9 @@ export async function buildAuditPackage(
               ? `${proposal.contract.number} ${proposal.contract.name}`
               : "Not linked",
           ],
-          ["Solicitation reference", proposal.solicitationReference || "Not recorded"],
-          ["Bid type", proposal.bidType === "SOLE_SOURCE" ? "Sole source" : "Competitive"],
           ["Owner", proposal.ownerName ?? "Unassigned"],
           ["Kickoff", proposal.kickoffDate ?? "Not set"],
-          ["Material quotes due", proposal.materialDueDate ?? "Not set"],
-          [
-            "Pricing as of",
-            proposal.pricingAsOf ?? "Not set: validity was checked against the snapshot date",
-          ],
-          ["Submitted on", proposal.submittedOn ?? "Not recorded"],
-          ["Submission reference", proposal.submissionReference || "Not recorded"],
+          ...(proposal.materialDueDate ? [["Material quotes due", proposal.materialDueDate]] : []),
           ["Status", proposal.status],
           ["Notes", proposal.notes || "None"],
         ],
@@ -183,68 +173,20 @@ export async function buildAuditPackage(
       ...snapshot.activity.map((row) => [row.at, row.actor, "Activity", row.summary]),
     ]),
   );
-  if (proposal.solicitationReference)
-    evidence.push([
-      "Solicitation",
-      "Customer document",
-      "",
-      proposal.solicitationReference,
-      "Proposal",
-      p,
-      notInPackage,
-    ]);
-  else missing.push(["Solicitation (RFP or RFQ)", "Shows what was asked for and when", p, ""]);
-  if (proposal.submittedOn && proposal.submissionReference)
-    evidence.push([
-      "Submitted proposal and receipt",
-      "Submission",
-      "",
-      proposal.submissionReference,
-      "Proposal",
-      folder(10),
-      notInPackage,
-    ]);
-  else if (proposal.submittedOn)
-    missing.push([
-      "Submitted proposal and receipt",
-      "Shows what was submitted and when",
-      folder(10),
-      "",
-    ]);
 
-  // 02 BOMs, 06 price analysis
-  const analysis: unknown[][] = [
-    [
-      "BOM",
-      "Line",
-      "Part",
-      "Rev",
-      "Description",
-      "Supplier",
-      "Price record",
-      "Kind",
-      "Extended cost",
-      "Currency",
-      "Sourcing basis",
-      "Price analysis method",
-      "Why this source",
-      "Comparison and conclusion",
-      "Justification reference",
-    ],
+  // 02 BOMs, 06 source selection
+  const priceColumns = [
+    "Supplier",
+    "Price source",
+    "Price record / PO number",
+    "Evidence reference or estimate basis",
+    "How it was priced",
+    "Note",
+  ];
+  const selection: unknown[][] = [
+    ["BOM", "Line", "Part", "Rev", "Description", ...priceColumns, "Extended cost", "Currency"],
   ];
   const byRequirement = quoteIndex(snapshot.quotes);
-  const restricted: unknown[][] = [
-    [
-      "BOM",
-      "Line",
-      "Part",
-      "Supplier",
-      "Basis",
-      "Justification reference",
-      "Extended cost",
-      "Currency",
-    ],
-  ];
   const competition: unknown[][] = [
     [
       "BOM",
@@ -277,20 +219,25 @@ export async function buildAuditPackage(
         "Make or buy",
         "Quantity",
         "Quality clauses",
-        "Supplier",
-        "Price record",
-        "Kind",
+        ...priceColumns,
         "Unit price",
         "Purchased quantity",
         "Extended cost",
         "Currency",
-        "Evidence reference",
       ],
     ];
     for (const item of bom.items) {
       const line = bom.positions[item.id];
       const quote = snapshot.quotes.find((row) => row.id === item.selectedQuoteId);
       const cost = quote ? quoteCost(quote, item.quantity) : null;
+      const price = [
+        quote ? supplierName(quote.supplierId) : "",
+        quote ? PRICE_SOURCES[quote.kind] : item.sourceType === "MAKE" ? "Make" : "Unpriced",
+        quote?.quoteNumber ?? "",
+        quote?.evidenceReference ?? "",
+        item.sourcingBasis ? SOURCING_BASES[item.sourcingBasis] : "",
+        item.selectionReason,
+      ];
       rows.push([
         line,
         item.level,
@@ -303,66 +250,23 @@ export async function buildAuditPackage(
         item.sourceType,
         item.quantity,
         item.qualityClauses.join("; "),
-        quote ? supplierName(quote.supplierId) : "",
-        quote?.quoteNumber ?? "",
-        quote?.kind ?? (item.sourceType === "MAKE" ? "MAKE" : "UNPRICED"),
+        ...price,
         cost?.unitPrice ?? "",
         cost?.purchasedQuantity ?? "",
         item.selectedCost ?? "",
         quote?.currency ?? "",
-        quote?.evidenceReference ?? "",
       ]);
       if (item.sourceType !== "BUY") continue;
-      analysis.push([
+      selection.push([
         bom.number,
         line,
         item.partNumber,
         item.revision,
         item.description,
-        quote ? supplierName(quote.supplierId) : "",
-        quote?.quoteNumber ?? "",
-        quote?.kind ?? "UNPRICED",
+        ...price,
         item.selectedCost ?? "",
         quote?.currency ?? "",
-        item.sourcingBasis ? SOURCING_BASES[item.sourcingBasis] : "Not recorded",
-        item.analysisMethod ? ANALYSIS_METHODS[item.analysisMethod] : "Not recorded",
-        item.selectionReason,
-        item.analysisNote,
-        item.justificationReference,
       ]);
-      if (
-        item.sourcingBasis === "SOLE_SOURCE" ||
-        item.sourcingBasis === "SINGLE_SOURCE" ||
-        item.sourcingBasis === "DIRECTED_SOURCE"
-      ) {
-        restricted.push([
-          bom.number,
-          line,
-          item.partNumber,
-          quote ? supplierName(quote.supplierId) : "",
-          SOURCING_BASES[item.sourcingBasis],
-          item.justificationReference || "MISSING",
-          item.selectedCost ?? "",
-          quote?.currency ?? "",
-        ]);
-        if (item.justificationReference)
-          evidence.push([
-            `Source justification, ${bom.number} line ${line}`,
-            "Justification",
-            quote ? supplierName(quote.supplierId) : "",
-            item.justificationReference,
-            `${bom.number} line ${line}`,
-            folder(6),
-            notInPackage,
-          ]);
-        else
-          missing.push([
-            `Source justification, ${bom.number} line ${line}`,
-            "Sole, single and directed sources need a written, approved justification",
-            folder(6),
-            "",
-          ]);
-      }
       // Compared in the selected price's currency, or U.S. dollars for an unpriced line: never across currencies.
       const currency = quote?.currency ?? "USD";
       const usable = comparableQuotes(snapshot, item, byRequirement, currency);
@@ -378,9 +282,11 @@ export async function buildAuditPackage(
         [...new Set(usable.map((entry) => supplierName(entry.quote.supplierId)))].join("; "),
         lowest ? `${supplierName(lowest.quote.supplierId)} ${lowest.quote.quoteNumber}` : "",
         lowest?.cost.total ?? "",
-        quote ? `${supplierName(quote.supplierId)} ${quote.quoteNumber}` : "",
+        quote
+          ? `${PRICE_SOURCES[quote.kind]} ${quote.quoteNumber} (${supplierName(quote.supplierId)})`
+          : "",
         cost?.total ?? "",
-        !quote || !lowest || !cost
+        !quote || undatedPrice(quote.kind) || !lowest || !cost
           ? ""
           : lowest.quote.id === quote.id || Number(lowest.cost.total) >= Number(cost.total)
             ? "Yes"
@@ -406,7 +312,7 @@ export async function buildAuditPackage(
                 : `${bom.materialTotal} ${bom.currency ?? ""}`,
             ],
             ["Quote coverage", `${bom.quoteCoverage}%`],
-            ["Historical coverage", `${bom.historicalCoverage}%`],
+            ["PO history coverage", `${bom.historicalCoverage}%`],
             ["Assigned to", bom.assigneeName ?? "Unassigned"],
             ["Last edited by", bom.lastEditedByName ?? ""],
             ["Last change", bom.updatedAt],
@@ -415,8 +321,7 @@ export async function buildAuditPackage(
       ),
     );
   });
-  put(`${folder(6)}/01_PRICE_ANALYSIS_BY_LINE.csv`, csvDocument(analysis));
-  put(`${folder(6)}/02_SOLE_SINGLE_AND_DIRECTED_SOURCES.csv`, csvDocument(restricted));
+  put(`${folder(6)}/01_SOURCE_SELECTION_BY_LINE.csv`, csvDocument(selection));
   put(`${folder(3)}/02_COMPETITION_BY_LINE.csv`, csvDocument(competition));
 
   // 03 RFQs
@@ -459,12 +364,12 @@ export async function buildAuditPackage(
     ]),
   );
 
-  // 04 Quotes, 05 LTAs and historical prices
+  // 04 Price log, 05 agreements and PO history
   const quoteRows: unknown[][] = [
     [
-      "Price record",
+      "Price record / PO number",
       "Record ID",
-      "Kind",
+      "Price source",
       "Supplier",
       "Part",
       "Rev",
@@ -492,29 +397,31 @@ export async function buildAuditPackage(
       "Stencils",
       "Wave/router",
       "Pallet",
-      "Evidence reference",
+      "Evidence reference or estimate basis",
       "Selected on",
     ],
   ];
-  let placeholders = 0;
+  let documents = 0;
   const placeholderLimit = 5000;
   const quoteFolder = (quote: Quote) => (quote.kind === "QUOTE" ? folder(4) : folder(5));
   for (const quote of snapshot.quotes) {
     const supplier = supplierName(quote.supplierId);
     const used = usedOn.get(quote.id) ?? [];
+    const undated = undatedPrice(quote.kind);
+    const source = PRICE_SOURCES[quote.kind];
     quoteRows.push([
       quote.quoteNumber,
       quote.id,
-      quote.kind,
+      source,
       supplier,
       quote.partNumber,
       quote.revision,
       quote.qualityClauses.join("; "),
-      quote.issuedDate ?? "",
-      quote.supplierReceivedOn ?? "",
+      undated ? "" : (quote.issuedDate ?? ""),
+      undated ? "" : (quote.supplierReceivedOn ?? ""),
       quote.receivedAt,
       users.get(quote.createdById) ?? "",
-      quote.validThrough,
+      undated ? "" : quote.validThrough,
       quote.currency,
       quote.moq,
       quote.leadTimeDays,
@@ -536,24 +443,37 @@ export async function buildAuditPackage(
       quote.evidenceReference,
       used.join("; "),
     ]);
+    // PO history and estimates are records in their own right, with no supplier offer to file.
+    if (undated) {
+      evidence.push([
+        `${source} ${quote.quoteNumber}`,
+        source,
+        supplier,
+        quote.evidenceReference,
+        used.join("; "),
+        `${folder(4)}/01_QUOTE_LOG.csv`,
+        "Price record included",
+      ]);
+      continue;
+    }
     const name = `${safeName(supplier, 40)}/${safeName(`${quote.quoteNumber}__${quote.partNumber}_${quote.revision}`, 80)}__${quote.id.slice(-6)}__MISSING.txt`;
     evidence.push([
-      `${quote.kind === "QUOTE" ? "Quote" : quote.kind === "LTA" ? "LTA price" : "Historical price"} ${quote.quoteNumber}`,
-      quote.kind,
+      `${source} ${quote.quoteNumber}`,
+      source,
       supplier,
       quote.evidenceReference,
       used.join("; "),
       `${quoteFolder(quote)}/${name}`,
       notInPackage,
     ]);
-    if (placeholders < placeholderLimit) {
-      placeholders += 1;
+    documents += 1;
+    if (documents <= placeholderLimit) {
       put(
         `${quoteFolder(quote)}/${name}`,
         [
           "ORIGINAL DOCUMENT NOT INCLUDED",
           "",
-          `This placeholder stands where the original ${quote.kind === "QUOTE" ? "supplier quote" : quote.kind === "LTA" ? "agreement price" : "historical price record"} belongs.`,
+          `This placeholder stands where the original ${source.toLowerCase()} belongs.`,
           "The workbench does not store documents. File the original here, or note where it is kept.",
           "",
           `Price record:        ${quote.quoteNumber}`,
@@ -605,17 +525,9 @@ export async function buildAuditPackage(
         "",
       ]);
   put(
-    `${folder(5)}/02_HISTORICAL_PRICES.csv`,
+    `${folder(5)}/02_PO_HISTORY.csv`,
     csvDocument([
-      [
-        "Price record",
-        "Supplier",
-        "Part",
-        "Rev",
-        "Price date",
-        "Earlier price found reasonable in",
-        "Selected on",
-      ],
+      ["PO number", "Supplier", "Part", "Rev", "PO date", "Reference", "Selected on"],
       ...snapshot.quotes
         .filter((quote) => quote.kind === "HISTORICAL")
         .map((quote) => [
@@ -624,7 +536,7 @@ export async function buildAuditPackage(
           quote.partNumber,
           quote.revision,
           quote.validThrough,
-          quote.priorReasonablenessReference || "MISSING",
+          quote.evidenceReference,
           (usedOn.get(quote.id) ?? []).join("; "),
         ]),
     ]),
@@ -636,11 +548,6 @@ export async function buildAuditPackage(
     csvDocument([
       [
         "Supplier",
-        "Eligibility",
-        "Eligibility evidence",
-        "Exclusion check",
-        "Checked on",
-        "Exclusion record",
         "Business size",
         "Socioeconomic status",
         "Status source",
@@ -651,11 +558,6 @@ export async function buildAuditPackage(
       ],
       ...snapshot.suppliers.map((row) => [
         row.name,
-        row.eligibility,
-        row.evidenceNote,
-        row.exclusionResult,
-        row.exclusionCheckedOn ?? "",
-        row.exclusionReference,
         row.businessSize,
         row.socioeconomic.map((value) => SOCIOECONOMIC_LABELS[value]).join("; "),
         row.statusSource,
@@ -666,24 +568,6 @@ export async function buildAuditPackage(
       ]),
     ]),
   );
-  for (const row of snapshot.suppliers)
-    if (row.exclusionResult !== "NOT_CHECKED" && row.exclusionReference)
-      evidence.push([
-        `Exclusion search, ${row.name}`,
-        "SAM.gov",
-        row.name,
-        row.exclusionReference,
-        "",
-        folder(7),
-        notInPackage,
-      ]);
-    else
-      missing.push([
-        `Exclusion search, ${row.name}`,
-        "Shows the supplier was not excluded (FAR 9.405)",
-        folder(7),
-        row.exclusionReference,
-      ]);
 
   // 08 Small business plan
   snapshot.boms.forEach((bom, index) => {
@@ -694,7 +578,7 @@ export async function buildAuditPackage(
       suppliers: snapshot.suppliers,
       groups: snapshot.commodityGroups,
       proposalAmount: bom.proposalAmount,
-      today: proposal.pricingAsOf ?? day,
+      today: asOf,
     });
     const tables = [goalsTable(plan, DEFAULT_TITLE), typesTable(plan, DEFAULT_TITLE)];
     put(
@@ -803,7 +687,7 @@ export async function buildAuditPackage(
     ]),
   );
 
-  // 10 Pricing cutoff
+  // 10 Pricing timeline
   const timeline: [string, string, string][] = [];
   if (proposal.kickoffDate) timeline.push([proposal.kickoffDate, "Kickoff", ""]);
   for (const rfq of snapshot.rfqs)
@@ -815,14 +699,12 @@ export async function buildAuditPackage(
   for (const quote of snapshot.quotes)
     if (quote.kind === "QUOTE")
       timeline.push([
-        quote.supplierReceivedOn ?? quote.receivedAt.slice(0, 10),
+        arrivedOn(quote),
         `Quote ${quote.quoteNumber} received`,
         supplierName(quote.supplierId),
       ]);
-  if (proposal.pricingAsOf)
-    timeline.push([proposal.pricingAsOf, "PRICING AS OF", "Prices frozen for the proposal"]);
-  if (proposal.submittedOn)
-    timeline.push([proposal.submittedOn, "PROPOSAL SUBMITTED", proposal.submissionReference]);
+  if (proposal.materialDueDate)
+    timeline.push([proposal.materialDueDate, "Material quotes due", ""]);
   for (const review of snapshot.reviews)
     if (review.decidedAt)
       timeline.push([
@@ -834,32 +716,6 @@ export async function buildAuditPackage(
   put(
     `${folder(10)}/01_PRICING_TIMELINE.csv`,
     csvDocument([["Date", "Event", "Detail"], ...timeline]),
-  );
-  const late = proposal.pricingAsOf
-    ? snapshot.quotes.filter(
-        (quote) =>
-          quote.kind === "QUOTE" &&
-          (quote.supplierReceivedOn ?? quote.receivedAt.slice(0, 10)) > proposal.pricingAsOf!,
-      )
-    : [];
-  put(
-    `${folder(10)}/02_RECEIVED_AFTER_PRICING_DATE.csv`,
-    csvDocument([
-      ["Quote", "Supplier", "Part", "Received", "Selected on"],
-      ...late.map((quote) => [
-        quote.quoteNumber,
-        supplierName(quote.supplierId),
-        `${quote.partNumber} rev ${quote.revision}`,
-        quote.supplierReceivedOn ?? quote.receivedAt.slice(0, 10),
-        (usedOn.get(quote.id) ?? []).join("; "),
-      ]),
-    ]),
-  );
-  put(
-    `${folder(10)}/00_README.txt`,
-    proposal.pricingAsOf
-      ? `Pricing was frozen as of ${proposal.pricingAsOf}. ${late.length} quote${late.length === 1 ? " was" : "s were"} received after that date and ${late.length === 1 ? "is" : "are"} listed in 02_RECEIVED_AFTER_PRICING_DATE.csv. Record how each was handled (an update or a sweep).`
-      : "No pricing date was set, so quote validity in this package was checked against the date the package was made. Set Pricing as of on the proposal.",
   );
 
   // 00 Index
@@ -898,8 +754,8 @@ export async function buildAuditPackage(
     htmlPage(
       `${proposal.number} readiness checklist`,
       `<h1>Readiness checklist</h1><p><span class="state">${esc(READINESS_TEXT[state.state])}</span></p>
-<p>${counts}. Pricing checked as of ${esc(proposal.pricingAsOf ?? `${day} (snapshot date: no pricing date set)`)}.</p>
-<p class="muted">Blockers are what the submission needs. Questions are what an evaluator may ask. Notes include award-time items.</p>
+<p>${counts}. Quote and agreement validity checked for ${esc(asOf)}.</p>
+<p class="muted">Blockers identify unmet bid requirements. Questions and notes are advisory.</p>
 <h2>By area</h2>${table(["Area", "Blockers", "Questions", "Notes"], areaCounts)}
 <h2>Findings</h2>${table(["Severity", "Check", "Area", "BOM", "Line", "Part", "Finding", "Basis"], findingRows(findings.slice(0, shown)))}
 ${findings.length > shown ? `<p class="muted">The first ${shown} of ${findings.length} findings are shown. All of them are in 03_FINDINGS.csv.</p>` : ""}
@@ -923,9 +779,9 @@ ${findings.length > shown ? `<p class="muted">The first ${shown} of ${findings.l
     "",
     "LIMITS",
     ...snapshot.limits.map((text) => `- ${text}`),
-    ...(snapshot.quotes.length > placeholderLimit
+    ...(documents > placeholderLimit
       ? [
-          `- Placeholders were made for the first ${placeholderLimit} of ${snapshot.quotes.length} price records. All of them are in the quote log and evidence index.`,
+          `- Placeholders were made for the first ${placeholderLimit} of ${documents} supplier quotes and agreement prices. All of them are in the quote log and evidence index.`,
         ]
       : []),
     "",

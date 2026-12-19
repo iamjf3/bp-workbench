@@ -310,7 +310,7 @@ export interface Goal {
 export type CustomColumnType = 'text' | 'number' | 'date' | 'select' | 'checkbox';
 export type CustomValue = string | number | boolean | null;
 
-/** A team-defined column on the Proposal Tracker or the Price agreements page. */
+/** A team-defined column on the Proposal Tracker or the Price Agreements page. */
 export interface CustomColumn {
   id: string;
   name: string;
@@ -417,7 +417,7 @@ export interface Settings {
   ltaGoal: number;
   /** Before `goals` existed: LTA goals per person. Only read when upgrading. */
   ltaPersonGoals?: Record<string, number>;
-  /** Column names, order and visibility on the Price agreements page. */
+  /** Column names, order and visibility on the Price Agreements page. */
   ltaColumns?: ColumnLayout;
   /** An agreement ending within this many days shows as expiring soon. */
   ltaExpiringDays: number;
@@ -452,7 +452,7 @@ export interface AppData {
   proposals: Proposal[];
   tasks: ActionTask[];
   agreements: Agreement[];
-  /** Alternate sources: suppliers that can supply a part. */
+  /** Alternate Sources: suppliers that can supply a part. */
   sources: AltSource[];
   /** All complexity configuration versions; the highest version is active. */
   scoringVersions: ComplexityConfig[];

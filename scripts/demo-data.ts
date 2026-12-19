@@ -350,7 +350,7 @@ type QuoteSpec = {
   part: string;
   clauses: string[];
   by: User;
-  kind?: "QUOTE" | "LTA" | "HISTORICAL";
+  kind?: "QUOTE" | "LTA" | "HISTORICAL" | "ESTIMATE";
   /** Unit price, or quantity ranges as [min, max, unit price]. */
   price?: string;
   tiers?: [string, string | null, string][];
@@ -363,6 +363,8 @@ type QuoteSpec = {
   currency?: string;
   charges?: Charges;
   agreementId?: string;
+  /** Estimates: what the price is based on. */
+  basedOn?: string;
 };
 type Selection = {
   reason: string;
@@ -480,7 +482,8 @@ async function build({
       name: string;
       customer: string;
       contract: string;
-      due: number;
+      /** Days from today, or null when the request gave no material quote due date. */
+      due: number | null;
       kickoff: number;
       type: string;
       extra?: Record<string, unknown>;
@@ -494,10 +497,9 @@ async function build({
         name: details.name,
         customer: details.customer,
         contract: { number: `${number}-K`, name: details.contract },
-        materialDueDate: day(details.due),
+        materialDueDate: details.due === null ? null : day(details.due),
         kickoffDate: day(details.kickoff),
         category: category(details.type),
-        bidType: "COMPETITIVE",
         notes: "Demo proposal. Invented for trying the workbench.",
         ...details.extra,
       },
@@ -558,8 +560,13 @@ async function build({
       partNumber: spec.part,
       revision,
       qualityClauses: spec.clauses,
-      quoteNumber: `${SUPPLIERS[spec.supplier].prefix}-${kind === "LTA" ? "PA" : "Q"}${(sequence += 7)}`,
-      validThrough: day(spec.validDays ?? (kind === "HISTORICAL" ? -60 : 90)),
+      quoteNumber:
+        kind === "ESTIMATE"
+          ? `EST-${(sequence += 7)}`
+          : `${SUPPLIERS[spec.supplier].prefix}-${kind === "LTA" ? "PA" : kind === "HISTORICAL" ? "PO" : "Q"}${(sequence += 7)}`,
+      validThrough: day(
+        spec.validDays ?? (kind === "HISTORICAL" ? -60 : kind === "ESTIMATE" ? 0 : 90),
+      ),
       currency: spec.currency ?? "USD",
       leadTimeDays: spec.lead,
       kind,
@@ -580,13 +587,13 @@ async function build({
       pallet: charges.pallet ?? "0",
       evidenceReference:
         kind === "HISTORICAL"
-          ? "Demo: earlier order history. No supplier document exists."
-          : "Demo quote. No supplier document exists.",
-      issuedDate: day(-received - 2),
-      supplierReceivedOn: day(-received),
-      ...(kind === "HISTORICAL"
-        ? { priorReasonablenessReference: "Demo price analysis from an earlier proposal." }
-        : {}),
+          ? "Demo: earlier purchase order. No supplier document exists."
+          : kind === "ESTIMATE"
+            ? (spec.basedOn ?? "Demo: scaled from a similar part's last price.")
+            : "Demo quote. No supplier document exists.",
+      ...(kind === "HISTORICAL" || kind === "ESTIMATE"
+        ? {}
+        : { issuedDate: day(-received - 2), supplierReceivedOn: day(-received) }),
       ...(kind === "LTA"
         ? spec.agreementId
           ? { agreementId: spec.agreementId }
@@ -1011,7 +1018,7 @@ async function build({
     qty: "60",
     clauses: GROUND,
   });
-  await line(a0, b4, {
+  const jumper = await line(a0, b4, {
     part: "DEMO-H6630-10",
     description: "Coax jumper, 1 m",
     code: "CABLE",
@@ -1027,6 +1034,21 @@ async function build({
     price: "88.00",
     lead: 45,
     receivedDaysAgo: 380,
+  });
+  // No supplier quote for the jumper yet: estimated from a similar part.
+  const jumperEstimate = await quote({
+    supplier: "cable",
+    part: "DEMO-H6630-10",
+    clauses: GROUND,
+    by: a0,
+    kind: "ESTIMATE",
+    price: "21.40",
+    lead: 35,
+    basedOn: "Demo: DEMO-H6630-05 (0.5 m) paid $18.90 last year; added 1.3% per 10 cm and index.",
+  });
+  await select(a0, b4, jumper, jumperEstimate.quoteId, {
+    reason: "Demo: estimate until the cable house quotes it.",
+    basis: "ESTIMATE",
   });
   await select(a0, b4, antenna, antennaHistory.quoteId, {
     reason: "Demo: last price paid, still within the escalation the customer accepted.",
@@ -1230,7 +1252,8 @@ async function build({
     name: "Hydraulic line bracket set",
     customer: "Gullhaven Rotorcraft",
     contract: "Gullhaven airframe spares",
-    due: 70,
+    // The request didn't give a material quote due date.
+    due: null,
     kickoff: 0,
     type: "spares",
   });
@@ -2251,6 +2274,29 @@ async function build({
       },
     ]);
     if (result?.refused) throw new Error(`The tracker refused a demo agreement: ${result.refused}`);
+  }
+  // Prices for most agreement parts. A few are left without one, so Quotes › Agreement Prices
+  // shows how a missing price looks.
+  const agreementPrices: [number, string, string, number][] = [
+    [3, "DEMO-P7310-C", "212.00", 40],
+    [4, "DEMO-J8810-A", "61.75", 28],
+    [5, "DEMO-T9070", "3.42", 14],
+    [7, "DEMO-C2208-19S", "18.60", 30],
+    [2, "DEMO-E5520-01", "142.00", 45],
+  ];
+  for (const [number, part, price, lead] of agreementPrices) {
+    const agreement = agreements[number - 1]!;
+    await quote({
+      supplier: agreement.supplier,
+      part,
+      clauses: [],
+      by: agreement.by,
+      kind: "LTA",
+      price,
+      lead,
+      agreementId: `demo-lta-${number}`,
+      validDays: agreement.expires ?? 365,
+    });
   }
 
   /* ───────── Alternate sources ───────── */

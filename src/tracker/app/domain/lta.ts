@@ -2,7 +2,7 @@ import { addDays, diffDays, fmtDate, isValidISO } from './dates';
 import type { Agreement, Employee, ISODate, LtaPerson, LtaRole } from './types';
 
 /**
- * Price agreement and long-term agreement (LTA) rules shared by the Price agreements page,
+ * Price agreement and long-term agreement (LTA) rules shared by the Price Agreements page,
  * Analytics and the store.
  *
  * A price agreement runs at least 6 months, from the day it was received to its expiration. One
@@ -139,7 +139,7 @@ export function agreementIssues(
   if (!v.signedDate || !isValidISO(v.signedDate)) out.push('Add the date it was received.');
   else if (v.expiresDate && v.expiresDate < v.signedDate) out.push('The expiration date is before the received date.');
   else if (checkTerm && v.expiresDate && underMinimum({ signedDate: v.signedDate, expiresDate: v.expiresDate }))
-    out.push(`Price agreements run at least ${MIN_TERM_MONTHS} months. Set the expiration to ${fmtDate(termEndMonths(v.signedDate, MIN_TERM_MONTHS), true)} or later.`);
+    out.push(`Price Agreements run at least ${MIN_TERM_MONTHS} months. Set the expiration to ${fmtDate(termEndMonths(v.signedDate, MIN_TERM_MONTHS), true)} or later.`);
   return out;
 }
 

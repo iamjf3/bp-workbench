@@ -50,7 +50,7 @@ const VIEWS: Record<string, View> = {
   original: { width: 170, sort: (r) => r.p.originalId ?? null },
 };
 
-/** Default widths of custom columns, shared with the Price agreements page. */
+/** Default widths of custom columns, shared with the Price Agreements page. */
 export const CUSTOM_WIDTH: Record<CustomColumnType, number> = { text: 190, number: 124, date: 136, select: 170, checkbox: 116 };
 
 export const customAlign = (type: CustomColumnType) => (type === 'number' ? 'right' : type === 'checkbox' ? 'center' : undefined);

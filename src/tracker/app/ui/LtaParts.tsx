@@ -83,7 +83,7 @@ export function LtaBadge({ manual }: { manual?: boolean }) {
 /** Shown on older records shorter than a price agreement may be. */
 export function ShortTermChip() {
   return (
-    <span className="sample-chip short-term-chip" title={`Price agreements run at least ${MIN_TERM_MONTHS} months`}>
+    <span className="sample-chip short-term-chip" title={`Price Agreements run at least ${MIN_TERM_MONTHS} months`}>
       Under {MIN_TERM_MONTHS} mo
     </span>
   );

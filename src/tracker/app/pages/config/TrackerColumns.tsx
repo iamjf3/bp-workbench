@@ -9,7 +9,7 @@ import { IconCopy, IconEdit, IconPlus, IconTrash } from '../../ui/icons';
 import { Button, IconButton, cx } from '../../ui/primitives';
 import { ColumnList, resetLayout, useTrackerColumns } from '../../ui/trackerColumns';
 
-const LTA_TAB = { id: LTA_TRACKER, name: 'Price agreements', color: '#1F3F66' };
+const LTA_TAB = { id: LTA_TRACKER, name: 'Price Agreements', color: '#1F3F66' };
 
 /** Every tracker's columns: names, order, visibility and custom columns. */
 export function TrackerColumnsSection() {

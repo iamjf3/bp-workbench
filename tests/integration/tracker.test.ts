@@ -332,7 +332,8 @@ it("refuses a number that is already in use, from either place", async () => {
   });
   expect(made.refused).toBeUndefined();
   const shown = (await workspace(analyst)).proposals.find((row) => row.id === copy)!;
-  expect(shown.missing).toEqual(["name", "contract", "due date"]);
+  // The material quote due date is optional: not every request gives one.
+  expect(shown.missing).toEqual(["name", "contract"]);
   await performAction(analyst, "updateProposal", {
     proposalId: copy,
     expectedVersion: shown.version,

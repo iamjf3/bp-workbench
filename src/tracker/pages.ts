@@ -4,8 +4,8 @@ export const TRACKER_PAGES = [
   { id: "board", label: "Action Item Board", icon: "board" },
   { id: "tracker", label: "Proposal Tracker", icon: "table" },
   // The address stays #/ltas so saved links keep working.
-  { id: "ltas", label: "Price agreements", icon: "handshake" },
-  { id: "sources", label: "Alternate sources", icon: "supplier" },
+  { id: "ltas", label: "Price Agreements", icon: "handshake" },
+  { id: "sources", label: "Alternate Sources", icon: "supplier" },
   { id: "analytics", label: "Analytics", icon: "chart" },
   { id: "config", label: "Configuration", icon: "settings" },
   { id: "about", label: "About", icon: "info" },

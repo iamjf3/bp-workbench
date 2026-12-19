@@ -43,6 +43,7 @@ enum QuoteKind {
   QUOTE
   LTA
   HISTORICAL
+  ESTIMATE
 }
 enum RfqStatus {
   DRAFT
@@ -131,7 +132,7 @@ model Proposal {
   submittedOn DateTime? @db.Date
   submissionReference String @default("")
   // Whether the delivered items need packaging quoted. Packaging is priced on its own requests.
-  packagingRequired Boolean @default(false)
+  packagingRequired Boolean @default(true)
   notes String @default("")
   status WorkStatus @default(DRAFT)
   version Int @default(1)

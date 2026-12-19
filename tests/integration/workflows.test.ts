@@ -506,11 +506,11 @@ describe("trusted B&P service workflows", () => {
     const rfqId = await preparedRfq(context.analyst, [itemId!], { [itemId!]: [supplierId] });
     const mismatched = await quote(supplierId, partNumber, { revision: "AB" });
     await expect(source(context.analyst, bomId, itemId!, mismatched)).rejects.toThrow(
-      "does not match",
+      "doesn't match",
     );
     const wrongQuality = await quote(supplierId, partNumber, { qualityClauses: ["QC-OTHER"] });
     await expect(source(context.analyst, bomId, itemId!, wrongQuality)).rejects.toThrow(
-      "does not match",
+      "doesn't match",
     );
     const expired = await quote(supplierId, partNumber, { validThrough: "2020-01-01" });
     await expect(source(context.analyst, bomId, itemId!, expired)).rejects.toThrow("expired");
@@ -743,7 +743,8 @@ describe("trusted B&P service workflows", () => {
         reason: "Only qualified source for this synthetic part.",
         ...extra,
       });
-    await expect(select({ sourcingBasis: "SOLE_SOURCE" })).rejects.toThrow("justification");
+    // A sole source no longer needs a justification reference: the B&P team notes how it priced.
+    await select({ sourcingBasis: "SOLE_SOURCE" });
     await select({
       sourcingBasis: "SOLE_SOURCE",
       analysisMethod: "PRIOR_PRICE",
@@ -934,6 +935,8 @@ describe("trusted B&P service workflows", () => {
         expectedVersion: await version(),
         packagingRequired,
       });
+    // New proposals start with packaging on; with it off, requests are refused.
+    await setRequired(false);
     await expect(action(context.analyst, "savePackagingRequest", request)).rejects.toThrow(
       /Packaging needed/,
     );
@@ -1147,5 +1150,106 @@ describe("trusted B&P service workflows", () => {
         supplierId: current,
         expectedCurrentId: other,
       });
+  });
+
+  it("pulls a BOM structure, prices a line from PO history and another by estimate", async () => {
+    const { proposalId } = await scenario();
+    const top = `${context.tag}-TOP`;
+    const sub = `${context.tag}-SUB`;
+    const line = (partNumber: string, extra: Record<string, unknown>) => ({
+      ...baseItem(partNumber),
+      parentId: undefined,
+      ...extra,
+    });
+    // Lines must follow their parent, and only Make lines can hold parts.
+    await expect(
+      action(context.analyst, "createBom", {
+        proposalId,
+        number: `${context.tag}-PULL-BAD`,
+        name: "Pulled",
+        quantity: "2",
+        lines: [line(sub, { parentIndex: 1, quantity: "4" }), line(top, { parentIndex: null })],
+      }),
+    ).rejects.toThrow("after the line it belongs to");
+    const bomId = await idAction(
+      context.analyst,
+      "createBom",
+      {
+        proposalId,
+        number: `${context.tag}-PULL`,
+        name: "Pulled",
+        quantity: "2",
+        pulledFrom: "ERP BOMs",
+        lines: [
+          line(top, { parentIndex: null, sourceType: "MAKE", quantity: "2" }),
+          line("DEMO-F1032-08", { parentIndex: 0, quantity: "8" }),
+          line(sub, { parentIndex: 0, quantity: "4" }),
+        ],
+      },
+      "bomId",
+    );
+    const items = await db.bomItem.findMany({ where: { bomId }, orderBy: { position: "asc" } });
+    expect(items.map((item) => [item.partNumber, item.quantity.toString()])).toEqual([
+      [top, "2"],
+      ["DEMO-F1032-08", "8"],
+      [sub, "4"],
+    ]);
+    expect(items[1]!.parentId).toBe(items[0]!.id);
+    const entry = await db.auditEntry.findFirstOrThrow({
+      where: { entityId: bomId, action: "BOM_CREATED" },
+    });
+    expect(entry.reason).toContain("ERP BOMs");
+
+    // PO history: the server looks the PO up itself and refuses one that isn't there.
+    const fastener = items[1]!;
+    const history = await import("@/server/dataSources").then((module) =>
+      module.poHistory(new URLSearchParams({ part: "DEMO-F1032-08" })),
+    );
+    const po = history.prices[0]!;
+    const usePo = async (poNumber: string) =>
+      action(context.analyst, "usePoPrice", {
+        bomItemId: fastener.id,
+        expectedVersion: await bomVersion(bomId),
+        partNumber: "DEMO-F1032-08",
+        poNumber,
+        poLine: po.poLine,
+      });
+    await expect(usePo("NOT-A-PO")).rejects.toThrow("isn't in the");
+    await usePo(po.poNumber);
+    const priced = await db.bomItem.findUniqueOrThrow({
+      where: { id: fastener.id },
+      include: { selectedQuote: true },
+    });
+    expect(priced.selectedQuote?.kind).toBe("HISTORICAL");
+    expect(priced.sourcingBasis).toBe("HISTORICAL");
+    expect(priced.selectedQuote?.quoteNumber).toContain(po.poNumber);
+
+    // Estimate: no validity date of its own, and it can't be called a supplier quote.
+    const supplierId = await eligibleSupplier("Estimator");
+    const estimate = await quote(supplierId, sub, {
+      kind: "ESTIMATE",
+      validThrough: "2020-01-01",
+      issuedDate: null,
+      supplierReceivedOn: null,
+      evidenceReference: "Similar synthetic part at 9.80, scaled for length.",
+    });
+    const subItem = items[2]!;
+    await expect(
+      action(context.analyst, "selectSource", {
+        bomItemId: subItem.id,
+        quoteId: estimate,
+        expectedVersion: await bomVersion(bomId),
+        sourcingBasis: "HISTORICAL",
+      }),
+    ).rejects.toThrow("must match");
+    await action(context.analyst, "selectSource", {
+      bomItemId: subItem.id,
+      quoteId: estimate,
+      expectedVersion: await bomVersion(bomId),
+      sourcingBasis: "ESTIMATE",
+    });
+    const bom = (await workspace(context.analyst)).boms.find((row) => row.id === bomId)!;
+    expect(bom.items.find((item) => item.id === subItem.id)?.coverage).toBe("ESTIMATE");
+    expect(bom.completion).toBe(100);
   });
 });

@@ -246,9 +246,25 @@ describe("BOM download", () => {
     expect(breakdown).toEqual({ quoted: 4900n + 2700n, historical: 800n, estimate: 0n });
   });
 
+  it("counts an estimate from a similar part as Estimate, with no validity date", () => {
+    const estimated = {
+      ...input,
+      quotes: input.quotes.map((row) =>
+        row.id === "q2" ? { ...row, kind: "ESTIMATE" as const, validThrough: "2020-01-01" } : row,
+      ),
+    };
+    const line = bomExportLines(estimated).find((row) => row.item.partNumber === "PART-200")!;
+    expect(line.values).toMatchObject({ basis: "Estimate", validity: null, totalCost: 8 });
+    expect(planning(estimated).breakdown).toEqual({
+      quoted: 4900n + 2700n,
+      historical: 0n,
+      estimate: 800n,
+    });
+  });
+
   it("writes a workbook Excel can read, with both tabs", async () => {
     const sheets = await readXlsxFile(Buffer.from(bomWorkbook(input)));
-    expect(sheets.map((sheet) => sheet.sheet)).toEqual(["BOM", "Planning BOM"]);
+    expect(sheets.map((sheet) => sheet.sheet)).toEqual(["BOM Hierarchy", "Planning BOM"]);
     const [header, ...rows] = sheets[0].data;
     expect(header).toEqual(BOM_COLUMNS.map((column) => column.header));
     expect(header).toHaveLength(49);

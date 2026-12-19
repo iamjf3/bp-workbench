@@ -2,7 +2,7 @@ import { isValidISO } from './dates';
 import type { AltSource } from './types';
 
 /**
- * Alternate sources: every supplier known to be able to supply a part, so a part bought from one
+ * Alternate Sources: every supplier known to be able to supply a part, so a part bought from one
  * supplier so far still shows its other approved sources.
  */
 

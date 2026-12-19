@@ -420,6 +420,17 @@ export function money(value: string | null, currency = "USD", maximumFractionDig
   }
 }
 
+/** What each kind of price is called on screen. */
+export const PRICE_KINDS = {
+  QUOTE: "Supplier quote",
+  LTA: "Agreement price",
+  HISTORICAL: "PO history",
+  ESTIMATE: "Estimate",
+} as const;
+export function kindLabel(kind: keyof typeof PRICE_KINDS) {
+  return PRICE_KINDS[kind];
+}
+
 export function label(value: string) {
   if (value === "LTA") return "LTA";
   return value

@@ -67,7 +67,7 @@ export function useLtaGoal(): Goal {
   return useData((d) => ltaGoalOf(d.settings));
 }
 
-/** Price agreements that are LTAs (12 months or more, or marked by hand). LTA analytics use only these. */
+/** Price Agreements that are LTAs (12 months or more, or marked by hand). LTA analytics use only these. */
 export function useLtas(): Agreement[] {
   const all = useData((d) => d.agreements);
   return useMemo(() => all.filter(isLta), [all]);

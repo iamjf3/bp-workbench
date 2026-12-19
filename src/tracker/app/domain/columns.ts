@@ -1,14 +1,14 @@
 import type { Category, ColumnLayout, CriterionId, CustomColumn, CustomValue } from './types';
 
 /**
- * Tracker columns. A tracker is a proposal type's tab or the Price agreements page. Each has a list of
+ * Tracker columns. A tracker is a proposal type's tab or the Price Agreements page. Each has a list of
  * standard columns plus the team's custom ones; a saved ColumnLayout holds only what was changed
  * (names, order, visibility), so new columns and new proposal types work without any setup.
  *
  * Everything here is pure: the table header, the Columns menu and Configuration all use it.
  */
 
-/** Tracker id of the Price agreements page (once the LTAs page). Proposal trackers use their category id. */
+/** Tracker id of the Price Agreements page (once the LTAs page). Proposal trackers use their category id. */
 export const LTA_TRACKER = '__ltas';
 
 export interface ColumnSpec {

@@ -112,7 +112,7 @@ test("choosing yourself from the team list opens the workspace", async ({ page }
     timeout: 30_000,
   });
   const menu = page.getByRole("navigation", { name: "Workspace", exact: true });
-  await expect(menu.getByRole("button", { name: "People & roles" })).toHaveCount(0);
+  await expect(menu.getByRole("button", { name: "People & Roles" })).toHaveCount(0);
   await expect(menu.getByRole("button")).toHaveCount(9);
   await expect(
     page.getByRole("banner").getByRole("button", { name: "Inbox, 0 unread" }),

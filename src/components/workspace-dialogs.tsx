@@ -2,18 +2,15 @@
 
 import { SlideGroup, Switch } from "./motion";
 import { useState } from "react";
-import {
-  ANALYSIS_METHODS,
-  SOCIOECONOMIC,
-  SOURCING_BASES,
-  type AnalysisMethod,
-  type SourcingBasis,
-} from "@/shared/contracts";
+import { SOCIOECONOMIC, SOURCING_BASES, type SourcingBasis } from "@/shared/contracts";
 import { SOCIOECONOMIC_LABELS } from "@/domain/smallBusiness";
 import type { PriceTier, Quote, Workspace } from "@/shared/contracts";
-import { compatibleQuote, quoteCost } from "@/domain/commercial";
+import { compatibleQuote, quoteCost, undatedPrice } from "@/domain/commercial";
 import { recommendSuppliers } from "@/domain/sourcing";
 import type { Act } from "./workbench";
+import { go } from "./navigation";
+import { PartPicker, PoHistoryPanel, fetchBom, useDataSources } from "./data-sources";
+import type { PartMatch, SourceBom } from "@/shared/dataSources";
 import {
   Badge,
   Dialog,
@@ -22,6 +19,7 @@ import {
   FormShell,
   Icon,
   formatDate,
+  kindLabel,
   label,
   money,
   values,
@@ -48,6 +46,10 @@ export type DialogState = {
   quoteId?: string;
   reviewId?: string;
   supplierId?: string;
+  /** For a new quote: the kind of price and what to fill in. */
+  kind?: Quote["kind"];
+  agreementId?: string;
+  partNumber?: string;
 };
 type Props = { data: Workspace; dialog: DialogState; act: Act; onClose: () => void };
 
@@ -58,11 +60,13 @@ function useSave(act: Act, onClose: () => void) {
     setBusy(true);
     setError("");
     try {
-      await act(action, payload);
+      const result = await act(action, payload);
       onClose();
+      return result;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The change could not be saved.");
       setBusy(false);
+      return null;
     }
   }
   return { busy, error, save, setError };
@@ -187,7 +191,8 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
     proposal?.contractId || (proposal ? "" : data.contracts[0]?.id) || NEW,
   );
   const { busy, error, save } = useSave(act, onClose);
-  const [packagingRequired, setPackagingRequired] = useState(proposal?.packagingRequired ?? false);
+  // Packaging is quoted on most proposals, so a new one starts with it on.
+  const [packagingRequired, setPackagingRequired] = useState(proposal?.packagingRequired ?? true);
   const contract = data.contracts.find((row) => row.id === contractId);
   const categories = data.categories.filter(
     (row) => !row.archived || row.id === proposal?.category,
@@ -222,17 +227,12 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
                   },
                 }),
             customer: contract?.customer ?? inputText(input.customer),
-            materialDueDate: inputText(input.materialDueDate),
-            kickoffDate: inputText(input.kickoffDate) || null,
+            materialDueDate: inputText(input.materialDueDate) || null,
+            kickoffDate: inputText(input.kickoffDate),
             category: input.category,
             // Left alone, the part number keeps following the BOMs.
             ...(partNumber === (proposal?.partNumber ?? "") ? {} : { partNumber }),
-            bidType: input.bidType,
             notes: inputText(input.notes),
-            solicitationReference: inputText(input.solicitationReference),
-            pricingAsOf: inputText(input.pricingAsOf) || null,
-            submittedOn: inputText(input.submittedOn) || null,
-            submissionReference: inputText(input.submissionReference),
             packagingRequired,
           });
         }}
@@ -319,11 +319,8 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
                 ))}
               </select>
             </Field>
-            <Field label="Bid type">
-              <select name="bidType" defaultValue={proposal?.bidType || "COMPETITIVE"}>
-                <option value="COMPETITIVE">Competitive</option>
-                <option value="SOLE_SOURCE">Sole source</option>
-              </select>
+            <Field label="Part number" optional hint="Leave blank to use the BOM's top-level part.">
+              <PartPicker name="partNumber" defaultValue={proposal?.partNumber} maxLength={400} />
             </Field>
             <div className="full-span switch-field">
               <Switch
@@ -333,71 +330,28 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
                 hint="Request packaging quotes for this proposal."
               />
             </div>
-            <Field label="Kickoff" optional>
+            <Field label="Kickoff">
               <input
                 type="date"
                 name="kickoffDate"
                 defaultValue={proposal ? (proposal.kickoffDate ?? "") : isoDay()}
+                required
               />
             </Field>
-            <Field label="Material quote due">
+            <Field
+              label="Material quote due"
+              optional
+              hint="Leave blank if the request doesn't give one."
+            >
               <input
                 type="date"
                 name="materialDueDate"
                 defaultValue={proposal?.materialDueDate ?? ""}
-                required
               />
             </Field>
           </div>
         </div>
         <div className="form-section optional-section">
-          <span className="section-kicker">SUPPORTING CONTEXT</span>
-          <Field
-            label="Part number"
-            optional
-            hint="Leave this blank to use the top-level part of the BOMs."
-          >
-            <input name="partNumber" defaultValue={proposal?.partNumber} maxLength={400} />
-          </Field>
-          <div className="form-grid">
-            <Field
-              label="Solicitation reference"
-              optional
-              hint="RFP or RFQ number, or where the document is filed."
-            >
-              <input
-                name="solicitationReference"
-                defaultValue={proposal?.solicitationReference}
-                maxLength={200}
-              />
-            </Field>
-            <Field
-              label="Pricing as of"
-              optional
-              hint="The date pricing was frozen. Quote validity is checked against it."
-            >
-              <input type="date" name="pricingAsOf" defaultValue={proposal?.pricingAsOf ?? ""} />
-            </Field>
-            <Field label="Submitted on" optional>
-              <input
-                type="date"
-                name="submittedOn"
-                defaultValue={proposal?.submittedOn ?? ""}
-                max={isoDay()}
-              />
-            </Field>
-            <Field
-              label="Submission reference"
-              optional
-              hint="Where the submitted proposal and its receipt are filed."
-            >
-              <input
-                name="submissionReference"
-                defaultValue={proposal?.submissionReference}
-                maxLength={500}
-              />
-            </Field>
-          </div>
           <Field label="Proposal notes" optional>
             <textarea
               name="notes"
@@ -413,14 +367,112 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
   );
 }
 
+/**
+ * Turns a BOM structure from the ERP data mart into BOM lines with total required units, each
+ * line after its parent. Parents are Make assemblies, since only those can hold parts.
+ */
+export function pulledLines(source: SourceBom, topQuantity: number) {
+  const top = source.lines.find((line) => line.parentPartNumber === null);
+  const rows = top
+    ? source.lines
+    : [
+        {
+          partNumber: source.partNumber,
+          revision: source.revision,
+          description: source.description,
+          parentPartNumber: null,
+          quantityPer: "1",
+          makeBuy: "MAKE" as const,
+        },
+        ...source.lines.map((line) => ({
+          ...line,
+          parentPartNumber: line.parentPartNumber ?? source.partNumber,
+        })),
+      ];
+  const out: {
+    partNumber: string;
+    revision: string;
+    description: string;
+    sourceType: "MAKE" | "BUY";
+    quantity: string;
+    commodityCode: string;
+    manufacturer: string;
+    manufacturerPartNumber: string;
+    qualityClauses: string[];
+    parentIndex: number | null;
+  }[] = [];
+  const latest = new Map<string, number>();
+  let pending = rows.slice();
+  while (pending.length) {
+    const next: typeof pending = [];
+    for (const line of pending) {
+      const parentIndex =
+        line.parentPartNumber === null ? null : latest.get(line.parentPartNumber.toUpperCase());
+      if (parentIndex === undefined) {
+        next.push(line);
+        continue;
+      }
+      const parentTotal = parentIndex === null ? topQuantity : Number(out[parentIndex]!.quantity);
+      const per = Number(line.quantityPer);
+      const total = Math.max(
+        1,
+        Math.ceil((Number.isFinite(per) && per > 0 ? per : 1) * parentTotal),
+      );
+      if (parentIndex !== null) out[parentIndex]!.sourceType = "MAKE";
+      latest.set(line.partNumber.toUpperCase(), out.length);
+      out.push({
+        partNumber: line.partNumber,
+        revision: line.revision || "A",
+        description: line.description || line.partNumber,
+        sourceType: line.makeBuy,
+        quantity: String(total),
+        commodityCode: line.commodityCode ?? "",
+        manufacturer: line.manufacturer ?? "",
+        manufacturerPartNumber: line.manufacturerPartNumber ?? "",
+        qualityClauses: [],
+        parentIndex,
+      });
+    }
+    if (next.length === pending.length) break; // Lines whose parent never appears are left out.
+    pending = next;
+  }
+  return out;
+}
+
 function BomDialog({ data, dialog, act, onClose }: Props) {
   const proposal = data.proposals.find((row) => row.id === dialog.proposalId);
   const others = data.boms.filter((row) => row.proposalId === dialog.proposalId).length;
   const { busy, error, save } = useSave(act, onClose);
+  const source = useDataSources()?.bom;
+  const pulling = Boolean(source && source.mode !== "off");
+  const firstPart = /[,;\n]/.test(proposal?.partNumber ?? "") ? "" : (proposal?.partNumber ?? "");
+  const [part, setPart] = useState<PartMatch | null>(null);
+  const [name, setName] = useState("");
+  const [found, setFound] = useState<{ key: string; bom: SourceBom | null; error?: string } | null>(
+    null,
+  );
+  const [usePulled, setUsePulled] = useState(true);
+  const key = part ? `${part.partNumber}|${part.revision}` : "";
+  const result = found?.key === key ? found : null;
+  function lookUp(next: PartMatch) {
+    setPart(next);
+    setName((current) => current || next.description);
+    if (!pulling) return;
+    const lookup = `${next.partNumber}|${next.revision}`;
+    fetchBom(next.partNumber, next.revision).then(
+      (body) => setFound({ key: lookup, bom: body.bom }),
+      (failure: Error) => setFound({ key: lookup, bom: null, error: failure.message }),
+    );
+  }
+  const pulled = usePulled && result?.bom ? result.bom : null;
   return (
     <Dialog
-      title="Add a BOM configuration"
-      description="Create one BOM per top-level configuration or quantity option. Options are never added into an order commitment."
+      title="Add a BOM"
+      description={
+        pulling
+          ? `Pick the top-level part to pull its BOM from the ${source!.label}, or add lines by hand.`
+          : "One BOM per top-level configuration or quantity option."
+      }
       onClose={onClose}
       busy={busy}
     >
@@ -432,21 +484,66 @@ function BomDialog({ data, dialog, act, onClose }: Props) {
         onSubmit={(event) => {
           event.preventDefault();
           const input = values(event.currentTarget);
+          const quantity = inputText(input.quantity);
           void save("createBom", {
             proposalId: dialog.proposalId,
             number: inputText(input.number),
             name: inputText(input.name),
-            quantity: inputText(input.quantity),
+            quantity,
+            ...(pulled
+              ? { lines: pulledLines(pulled, Number(quantity) || 1), pulledFrom: source!.label }
+              : {}),
+          }).then((result) => {
+            // Open the new BOM, so its lines are on screen.
+            const bomId = result?.data?.bomId;
+            if (dialog.proposalId && typeof bomId === "string")
+              go("proposals", dialog.proposalId, bomId);
           });
         }}
       >
         <div className="form-grid">
+          <div className="full-span">
+            <Field label="Top-level part" optional={!pulling}>
+              <PartPicker
+                name="topPart"
+                defaultValue={firstPart}
+                autoFocus
+                onPick={lookUp}
+                onType={(value) => {
+                  if (part && value.trim().toUpperCase() !== part.partNumber.toUpperCase())
+                    setPart(null);
+                }}
+              />
+            </Field>
+            {pulling && part ? (
+              result ? (
+                result.bom ? (
+                  <label className="checkbox-field pulled-bom">
+                    <input
+                      type="checkbox"
+                      checked={usePulled}
+                      onChange={(event) => setUsePulled(event.target.checked)}
+                    />
+                    <span>
+                      Pull {result.bom.lines.length} lines from the {source!.label}
+                    </span>
+                  </label>
+                ) : (
+                  <small className="part-note warning">
+                    {result.error ??
+                      `No BOM for ${part.partNumber} in the ${source!.label}. Add its lines by hand.`}
+                  </small>
+                )
+              ) : (
+                <small className="part-note">Looking up the BOM…</small>
+              )
+            ) : null}
+          </div>
           <Field label="BOM number">
             <input
               name="number"
               required
               maxLength={80}
-              autoFocus
               defaultValue={proposal ? `${proposal.number}-BOM${others + 1}` : undefined}
               placeholder="Unique BOM reference"
             />
@@ -468,6 +565,8 @@ function BomDialog({ data, dialog, act, onClose }: Props) {
                 name="name"
                 required
                 maxLength={200}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
                 placeholder="Base configuration / option 1 / quantity 10"
               />
             </Field>
@@ -482,6 +581,8 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
   const bom = data.boms.find((row) => row.id === dialog.bomId)!;
   const item = bom?.items.find((row) => row.id === dialog.itemId);
   const [sourceType, setSourceType] = useState(item?.sourceType || "BUY");
+  const [revision, setRevision] = useState(item?.revision || "AA");
+  const [description, setDescription] = useState(item?.description ?? "");
   const { busy, error, save } = useSave(act, onClose);
   if (!bom) return null;
   // The first line of a BOM is usually the part the proposal is for.
@@ -527,18 +628,22 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
           <span className="section-kicker">PART &amp; DEMAND</span>
           <div className="form-grid three-col">
             <Field label="Part number">
-              <input
+              <PartPicker
                 name="partNumber"
                 defaultValue={item?.partNumber ?? mainPart}
-                maxLength={120}
                 required
                 autoFocus
+                onPick={(part) => {
+                  setRevision(part.revision);
+                  setDescription(part.description);
+                }}
               />
             </Field>
             <Field label="Revision">
               <input
                 name="revision"
-                defaultValue={item?.revision || "AA"}
+                value={revision}
+                onChange={(event) => setRevision(event.target.value)}
                 maxLength={20}
                 required
               />
@@ -558,7 +663,8 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
               <Field label="Description">
                 <input
                   name="description"
-                  defaultValue={item?.description}
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
                   maxLength={500}
                   required
                 />
@@ -702,9 +808,20 @@ function AssignDialog({ data, dialog, act, onClose }: Props) {
 
 function QuoteDialog({ data, dialog, act, onClose }: Props) {
   const item = data.boms.flatMap((bom) => bom.items).find((row) => row.id === dialog.itemId);
-  const [kind, setKind] = useState<Quote["kind"]>("QUOTE");
-  const [supplierId, setSupplierId] = useState("");
-  const [agreementId, setAgreementId] = useState("");
+  const presetAgreement = data.agreements.find((row) => row.id === dialog.agreementId);
+  const sources = useDataSources();
+  const [kind, setKind] = useState<Quote["kind"]>(dialog.kind ?? "QUOTE");
+  const [supplierId, setSupplierId] = useState(
+    presetAgreement
+      ? (data.suppliers.find(
+          (row) => row.name.trim().toLowerCase() === presetAgreement.supplier.trim().toLowerCase(),
+        )?.id ?? "")
+      : "",
+  );
+  const [agreementId, setAgreementId] = useState(presetAgreement?.id ?? "");
+  const undated = undatedPrice(kind);
+  // PO history comes from the data mart; it's typed in by hand only while that's switched off.
+  const handHistory = sources?.poHistory.mode === "off";
   const supplier = data.suppliers
     .find((row) => row.id === supplierId)
     ?.name.trim()
@@ -726,8 +843,18 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
   }
   return (
     <Dialog
-      title="Record pricing evidence"
-      description="Transcribe the supplier’s commercial terms. This is analyst-entered evidence, not supplier confirmation."
+      title={
+        kind === "ESTIMATE"
+          ? "Record an estimate"
+          : kind === "LTA"
+            ? "Record an agreement price"
+            : "Record a quote"
+      }
+      description={
+        kind === "ESTIMATE"
+          ? "A price estimated from a similar part, for a line with no quote or PO history."
+          : "Copy the terms from the supplier’s quote or agreement."
+      }
       onClose={onClose}
       busy={busy}
       wide
@@ -735,7 +862,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
       <FormShell
         busy={busy}
         error={error}
-        label="Record pricing evidence"
+        label={kind === "ESTIMATE" ? "Record estimate" : "Record quote"}
         onClose={onClose}
         onSubmit={(event) => {
           event.preventDefault();
@@ -746,7 +873,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
             revision: inputText(input.revision).toUpperCase(),
             qualityClauses: qualityLines(input.qualityClauses),
             quoteNumber: inputText(input.quoteNumber),
-            validThrough: inputText(input.validThrough),
+            validThrough: inputText(input.validThrough) || isoDay(),
             currency: inputText(input.currency).toUpperCase(),
             leadTimeDays: Number(input.leadTimeDays),
             kind,
@@ -767,11 +894,8 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
               CHARGE_FIELDS.map(([name]) => [name, inputText(input[name]) || "0"]),
             ),
             evidenceReference: inputText(input.evidenceReference),
-            issuedDate: inputText(input.issuedDate) || null,
-            supplierReceivedOn: inputText(input.supplierReceivedOn) || null,
-            ...(kind === "HISTORICAL"
-              ? { priorReasonablenessReference: inputText(input.priorReasonablenessReference) }
-              : {}),
+            issuedDate: undated ? null : inputText(input.issuedDate) || null,
+            supplierReceivedOn: undated ? null : inputText(input.supplierReceivedOn) || null,
           });
         }}
       >
@@ -798,21 +922,46 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
                 ))}
               </select>
             </Field>
-            <Field label="Evidence type">
+            <Field label="Type">
               <select
                 value={kind}
                 onChange={(event) => setKind(event.target.value as Quote["kind"])}
               >
                 <option value="QUOTE">Supplier quote</option>
-                <option value="LTA">Long-term agreement</option>
-                <option value="HISTORICAL">Historical pricing basis</option>
+                <option value="LTA">Agreement price</option>
+                <option value="ESTIMATE">Estimate</option>
+                {handHistory || kind === "HISTORICAL" ? (
+                  <option value="HISTORICAL">PO history</option>
+                ) : null}
               </select>
             </Field>
-            <Field label="Quote / agreement reference">
-              <input name="quoteNumber" maxLength={120} required />
+            <Field
+              label={
+                kind === "ESTIMATE"
+                  ? "Estimate reference"
+                  : kind === "LTA"
+                    ? "Agreement reference"
+                    : kind === "HISTORICAL"
+                      ? "PO number"
+                      : "Quote number"
+              }
+            >
+              <input
+                name="quoteNumber"
+                key={kind}
+                defaultValue={kind === "ESTIMATE" ? "Estimate" : undefined}
+                maxLength={120}
+                required
+              />
             </Field>
             <Field label="Part number">
-              <input name="partNumber" defaultValue={item?.partNumber} maxLength={120} required />
+              <PartPicker
+                name="partNumber"
+                defaultValue={
+                  item?.partNumber ?? dialog.partNumber ?? presetAgreement?.partNumbers[0]
+                }
+                required
+              />
             </Field>
             <Field label="Part revision">
               <input
@@ -845,26 +994,23 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
             <Field label="Lead time (days)">
               <input type="number" name="leadTimeDays" min="0" max="3650" step="1" required />
             </Field>
-            <Field
-              label={kind === "HISTORICAL" ? "Evidence reference date" : "Valid through"}
-              hint={
-                kind === "HISTORICAL"
-                  ? "Historical evidence is not treated as a current supplier quote."
-                  : undefined
-              }
-            >
-              <input
-                type="date"
-                name="validThrough"
-                // An existing LTA already says when it ends.
-                key={`${kind}-${agreement?.id}`}
-                defaultValue={
-                  kind === "HISTORICAL" ? isoDay() : (agreement?.expiresDate ?? undefined)
-                }
-                required
-              />
-            </Field>
-            {kind !== "HISTORICAL" ? (
+            {kind === "HISTORICAL" ? (
+              <Field label="PO date">
+                <input type="date" name="validThrough" max={isoDay()} required />
+              </Field>
+            ) : kind === "ESTIMATE" ? null : (
+              <Field label="Valid through">
+                <input
+                  type="date"
+                  name="validThrough"
+                  // An existing agreement already says when it ends.
+                  key={`${kind}-${agreement?.id}`}
+                  defaultValue={agreement?.expiresDate ?? undefined}
+                  required
+                />
+              </Field>
+            )}
+            {!undated ? (
               <>
                 <Field
                   label="Date on the quote"
@@ -882,28 +1028,30 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
                   />
                 </Field>
               </>
-            ) : (
+            ) : null}
+            <div className="full-span">
               <Field
-                label="Prior price found reasonable in"
-                optional
-                hint="Where the earlier price was analyzed and found fair and reasonable."
+                label={
+                  kind === "ESTIMATE"
+                    ? "What it's based on"
+                    : kind === "LTA"
+                      ? "Where the agreement is saved"
+                      : kind === "HISTORICAL"
+                        ? "Where the PO and its quote are saved"
+                        : "Where the quote is saved"
+                }
               >
                 <input
-                  name="priorReasonablenessReference"
-                  maxLength={1000}
-                  placeholder="Price analysis / PO file reference"
-                />
-              </Field>
-            )}
-            <div className="full-span">
-              <Field label="Controlled evidence reference" hint="Document ID or where it's filed.">
-                <input
                   name="evidenceReference"
-                  key={agreement?.id}
+                  key={`${kind}-${agreement?.id}`}
                   defaultValue={agreement?.fileRef.slice(0, 1000)}
                   maxLength={1000}
                   required
-                  placeholder="Document / email reference"
+                  placeholder={
+                    kind === "ESTIMATE"
+                      ? "Similar part and its price, and how you adjusted it"
+                      : "Email, folder or document link"
+                  }
                 />
               </Field>
             </div>
@@ -911,18 +1059,18 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
           {kind === "LTA" ? (
             <div className="form-grid three-col">
               <Field
-                label="LTA"
+                label="Price agreement"
                 hint={
                   agreement
-                    ? "This part is added to the LTA if it isn’t on it yet."
-                    : "The LTA is added to the tracker, so you don’t enter it again there."
+                    ? "This part is added to the agreement if it isn’t on it yet."
+                    : "The agreement is added to Price Agreements, so you don’t enter it again there."
                 }
               >
                 <select
                   value={agreement?.id ?? ""}
                   onChange={(event) => setAgreementId(event.target.value)}
                 >
-                  <option value="">New LTA from this price</option>
+                  <option value="">New agreement from this price</option>
                   {agreements.map((row) => (
                     <option key={row.id} value={row.id}>
                       {row.partNumbers[0] ?? "No parts yet"}
@@ -934,7 +1082,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
               </Field>
               {agreement ? null : (
                 <>
-                  <Field label="LTA signed">
+                  <Field label="Agreement signed">
                     <input
                       type="date"
                       name="agreementSignedDate"
@@ -951,7 +1099,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
             </div>
           ) : null}
           {!data.suppliers.length ? (
-            <div className="notice warning">Add a supplier before recording pricing evidence.</div>
+            <div className="notice warning">Add a supplier before recording a quote.</div>
           ) : null}
         </div>
         <div className="form-section">
@@ -1193,7 +1341,7 @@ function QuoteDetailsDialog({ data, dialog, onClose }: Props) {
       onClose={onClose}
     >
       <div className="modal-body">
-        <Badge tone={quote.kind === "HISTORICAL" ? "amber" : "teal"}>{label(quote.kind)}</Badge>
+        <Badge tone={undatedPrice(quote.kind) ? "amber" : "teal"}>{kindLabel(quote.kind)}</Badge>
         <QuoteFacts quote={quote} />
       </div>
       <footer className="modal-footer">
@@ -1212,29 +1360,17 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
   const [filter, setFilter] = useState("current");
   const [reason, setReason] = useState(item?.selectionReason ?? "");
   const [basis, setBasis] = useState<SourcingBasis | "">(item?.sourcingBasis ?? "");
-  const [method, setMethod] = useState<AnalysisMethod | "">(item?.analysisMethod ?? "");
-  const [analysis, setAnalysis] = useState(item?.analysisNote ?? "");
-  const [justification, setJustification] = useState(item?.justificationReference ?? "");
   const [exceptions, setExceptions] = useState(item?.exceptionsNote ?? "");
   const { busy, error, save } = useSave(act, onClose);
   if (!bom || !item) return null;
-  const restricted =
-    basis === "SOLE_SOURCE" || basis === "SINGLE_SOURCE" || basis === "DIRECTED_SOURCE";
-  const missingJustification = restricted && justification.trim().length < 3;
-  // Text written for the current source mustn't be submitted, unread, for a different one.
+  // Notes written for the current source mustn't be submitted, unread, for a different one.
   const kept = (now: string, was: string) => Boolean(was.trim()) && now.trim() === was.trim();
   const carried =
     Boolean(item.selectedQuoteId) &&
-    (kept(reason, item.selectionReason) ||
-      kept(analysis, item.analysisNote) ||
-      kept(justification, item.justificationReference) ||
-      kept(exceptions, item.exceptionsNote ?? ""));
+    (kept(reason, item.selectionReason) || kept(exceptions, item.exceptionsNote ?? ""));
   const edited =
     reason.trim() !== item.selectionReason.trim() ||
     basis !== item.sourcingBasis ||
-    method !== item.analysisMethod ||
-    analysis.trim() !== item.analysisNote.trim() ||
-    justification.trim() !== item.justificationReference.trim() ||
     exceptions.trim() !== (item.exceptionsNote ?? "").trim();
   const all = data.quotes.filter(
     (quote) => quote.partNumber.toUpperCase() === item.partNumber.toUpperCase(),
@@ -1244,6 +1380,23 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
       filter === "all" ||
       (filter === "history" ? quote.kind === "HISTORICAL" : quote.kind !== "HISTORICAL"),
   );
+  const supplierQuotes = new Set(
+    all
+      .filter((quote) => quote.kind === "QUOTE" && compatibleQuote(quote, item))
+      .map((quote) => quote.supplierId),
+  ).size;
+  /** "How it was priced", when the analyst hasn't chosen it. */
+  const basisFor = (quote: Quote): SourcingBasis | "" =>
+    basis ||
+    (quote.kind === "LTA"
+      ? "LTA"
+      : quote.kind === "HISTORICAL"
+        ? "HISTORICAL"
+        : quote.kind === "ESTIMATE"
+          ? "ESTIMATE"
+          : supplierQuotes > 1
+            ? "COMPETITIVE"
+            : "SINGLE_SOURCE");
   const canEdit = data.user.role === "MANAGER" || bom.assigneeId === data.user.id;
   return (
     <Dialog
@@ -1257,9 +1410,9 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
         <div className="filter-bar">
           <SlideGroup active={filter} className="segmented">
             {[
-              ["current", "Quotes & LTAs"],
-              ["history", "Historical bases"],
-              ["all", "All evidence"],
+              ["current", "Quotes & Agreements"],
+              ["history", "PO History"],
+              ["all", "All"],
             ].map(([id, title]) => (
               <button
                 key={id}
@@ -1273,37 +1426,20 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
             ))}
           </SlideGroup>
         </div>
-        <div className="notice info">Currencies are never converted.</div>
-        <Field label="Selection rationale" hint="Why this source.">
-          <textarea
-            rows={2}
-            maxLength={2000}
-            minLength={5}
-            required
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-            placeholder="Why this source is appropriate for this BOM"
-          />
-        </Field>
-        <Field label="Exceptions / notes" optional hint="The supplier's exceptions to the request.">
-          <textarea
-            rows={2}
-            maxLength={2000}
-            value={exceptions}
-            onChange={(event) => setExceptions(event.target.value)}
-          />
-        </Field>
+        {filter === "history" ? (
+          <PoHistoryPanel item={item} bom={bom} data={data} act={act} canEdit={canEdit} />
+        ) : null}
         <div className="form-grid analysis-grid">
           <Field
-            label="Sourcing basis"
+            label="How it was priced"
             optional
-            hint="How the source was chosen. Auditors check this first."
+            hint="Filled in from the price you pick when left blank."
           >
             <select
               value={basis}
               onChange={(event) => setBasis(event.target.value as SourcingBasis | "")}
             >
-              <option value="">Not recorded</option>
+              <option value="">From the price picked</option>
               {Object.entries(SOURCING_BASES).map(([value, text]) => (
                 <option key={value} value={value}>
                   {text}
@@ -1311,53 +1447,28 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
               ))}
             </select>
           </Field>
-          <Field
-            label="Price analysis method"
-            optional
-            hint="How the price was shown to be fair and reasonable."
-          >
-            <select
-              value={method}
-              onChange={(event) => setMethod(event.target.value as AnalysisMethod | "")}
-            >
-              <option value="">Not recorded</option>
-              {Object.entries(ANALYSIS_METHODS).map(([value, text]) => (
-                <option key={value} value={value}>
-                  {text}
-                </option>
-              ))}
-            </select>
+          <Field label="Note" optional hint="For example: lowest of 3 quotes.">
+            <input
+              maxLength={2000}
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+            />
           </Field>
           <div className="full-span">
             <Field
-              label="Comparison and conclusion"
+              label="Supplier exceptions"
               optional
-              hint="For example: lowest of 3 quotes."
+              hint="Anything the supplier excluded or changed. It goes in the BOM download."
             >
-              <textarea
-                rows={2}
-                maxLength={4000}
-                value={analysis}
-                onChange={(event) => setAnalysis(event.target.value)}
+              <input
+                maxLength={2000}
+                value={exceptions}
+                onChange={(event) => setExceptions(event.target.value)}
               />
             </Field>
           </div>
-          {restricted ? (
-            <div className="full-span">
-              <Field
-                label="Justification reference"
-                hint="Required for a sole or directed source: where the justification is filed."
-              >
-                <input
-                  value={justification}
-                  maxLength={500}
-                  onChange={(event) => setJustification(event.target.value)}
-                  required
-                />
-              </Field>
-            </div>
-          ) : null}
         </div>
+        <div className="notice info">Currencies are never converted.</div>
         {quotes.length ? (
           <>
             <div className="comparison-grid">
@@ -1376,8 +1487,8 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
                   >
                     <header>
                       <div className="comparison-labels">
-                        <Badge tone={quote.kind === "HISTORICAL" ? "amber" : "teal"}>
-                          {label(quote.kind)}
+                        <Badge tone={undatedPrice(quote.kind) ? "amber" : "teal"}>
+                          {kindLabel(quote.kind)}
                         </Badge>
                         {item.recommendedQuoteId === quote.id ? (
                           <Badge tone="blue">Recommended</Badge>
@@ -1399,30 +1510,15 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
                       <button
                         className={`button ${selected ? "secondary" : "teal"} full`}
                         type="button"
-                        disabled={
-                          busy ||
-                          !canEdit ||
-                          !eligible ||
-                          (selected ? !edited : carried) ||
-                          reason.trim().length < 5 ||
-                          missingJustification
-                        }
+                        disabled={busy || !canEdit || !eligible || (selected ? !edited : carried)}
                         onClick={() =>
                           void save("selectSource", {
                             bomItemId: item.id,
                             quoteId: quote.id,
                             expectedVersion: bom.version,
-                            reason,
-                            sourcingBasis:
-                              basis ||
-                              (quote.kind === "LTA"
-                                ? "LTA"
-                                : quote.kind === "HISTORICAL"
-                                  ? "HISTORICAL"
-                                  : ""),
-                            analysisMethod: method || (quote.kind === "LTA" ? "LTA_PRICE" : ""),
-                            analysisNote: analysis.trim(),
-                            justificationReference: restricted ? justification.trim() : "",
+                            reason: reason.trim(),
+                            sourcingBasis: basisFor(quote),
+                            analysisMethod: quote.kind === "LTA" ? "LTA_PRICE" : "",
                             exceptionsNote: exceptions.trim(),
                           })
                         }
@@ -1432,18 +1528,14 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
                             ? "Save the analysis"
                             : "Selected source"
                           : quote.kind === "HISTORICAL"
-                            ? "Apply historical basis"
-                            : "Select this source"}
+                            ? "Use this PO price"
+                            : quote.kind === "ESTIMATE"
+                              ? "Use this estimate"
+                              : "Select this source"}
                       </button>
                       {!selected && eligible && carried ? (
                         <small className="source-warning">
-                          The rationale and comparison above describe the current source. Rewrite
-                          them for this one.
-                        </small>
-                      ) : null}
-                      {!selected && eligible && !carried && reason.trim().length < 5 ? (
-                        <small className="source-warning">
-                          Add a brief selection rationale above to continue.
+                          The notes above describe the current source. Update them for this one.
                         </small>
                       ) : null}
                       {!eligible ? (
@@ -1462,8 +1554,8 @@ function CompareDialog({ data, dialog, act, onClose }: Props) {
               })}
             </div>
           </>
-        ) : (
-          <EmptyState title="No matching pricing evidence" icon="quote" />
+        ) : filter === "history" ? null : (
+          <EmptyState title="No quotes for this part yet" icon="quote" />
         )}
         {!canEdit ? (
           <div className="notice warning">

@@ -78,7 +78,7 @@ export type BomItem = {
   justificationReference: string;
   /** The supplier's exceptions or notes for this line. */
   exceptionsNote?: string;
-  coverage: "MAKE" | "UNPRICED" | "QUOTE" | "LTA" | "HISTORICAL";
+  coverage: "MAKE" | "UNPRICED" | "QUOTE" | "LTA" | "HISTORICAL" | "ESTIMATE";
   selectedCost: string | null;
   recommendedQuoteId: string | null;
 };
@@ -129,15 +129,16 @@ export type Supplier = {
 };
 export const EXCLUSION_RESULTS = ["NOT_CHECKED", "NO_EXCLUSIONS", "ACTIVE_EXCLUSION"] as const;
 export type ExclusionResult = (typeof EXCLUSION_RESULTS)[number];
-/** How a source was chosen. Sole, single and directed sources need a written justification. */
+/** How a BOM line was priced, in the team's words. Sole, single and directed sources are "restricted". */
 export const SOURCING_BASES = {
-  COMPETITIVE: "Competitive (two or more comparable quotes)",
-  SOLE_SOURCE: "Sole source (only one supplier can provide it)",
-  SINGLE_SOURCE: "Single source (one chosen from several possible)",
-  DIRECTED_SOURCE: "Directed by the customer",
-  LTA: "Long-term agreement",
-  CATALOG: "Catalog or published market price",
-  HISTORICAL: "Historical price",
+  COMPETITIVE: "Competitive quotes",
+  SINGLE_SOURCE: "One supplier quoted",
+  SOLE_SOURCE: "Only one supplier makes it",
+  DIRECTED_SOURCE: "Customer-directed source",
+  LTA: "Price agreement",
+  CATALOG: "Catalog price",
+  HISTORICAL: "PO history",
+  ESTIMATE: "Estimate from a similar part",
 } as const;
 export type SourcingBasis = keyof typeof SOURCING_BASES;
 /** Price analysis techniques, after FAR 15.404-1(b)(2). */
@@ -185,7 +186,7 @@ export type Quote = {
   validThrough: string;
   currency: string;
   leadTimeDays: number;
-  kind: "QUOTE" | "LTA" | "HISTORICAL";
+  kind: "QUOTE" | "LTA" | "HISTORICAL" | "ESTIMATE";
   moq: string;
   tiers: PriceTier[];
   nre: string;
@@ -225,6 +226,7 @@ export type AgreementOption = {
   signedDate: string;
   expiresDate: string | null;
   fileRef: string;
+  program?: string;
 };
 export type RfqItem = {
   id: string;

@@ -66,7 +66,7 @@ const quantityText = (line: PackagingLine) =>
 type Props = { data: Workspace; act: Act; proposal: Proposal };
 
 /**
- * Packaging for the whole proposal: one line per delivered part, with every BOM's quantity, so
+ * Packaging quotes for the whole proposal: one line per top-level part, with every BOM's quantity, so
  * the packaging company gets one request for all the quantity scenarios.
  */
 export function PackagingPanel({ data, act, proposal }: Props) {
@@ -234,11 +234,14 @@ export function PackagingPanel({ data, act, proposal }: Props) {
             detail={
               mine.length
                 ? `${mine.length} packaging request${mine.length === 1 ? " is" : "s are"} kept and will come back if you turn Packaging needed on again.`
-                : "Turn on Packaging needed to request packaging quotes for the delivered parts."
+                : "Turn on Packaging needed to get packaging quotes for the top-level parts."
             }
           />
         ) : !lines.length ? (
-          <EmptyState title="No delivered parts yet" />
+          <EmptyState
+            title="No parts to quote packaging for yet"
+            detail="Add a BOM. Each top-level part gets a packaging quote line."
+          />
         ) : (
           <>
             <div className="panel-body packaging-company">

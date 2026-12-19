@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { AUDIT_RULES, readiness, runAuditChecks, type Finding } from "../../src/domain/auditChecks";
+import {
+  AUDIT_RULES,
+  pricingDate,
+  readiness,
+  runAuditChecks,
+  type Finding,
+} from "../../src/domain/auditChecks";
 import { buildAuditPackage, PACKAGE_FOLDERS, safeName } from "../../src/domain/auditPackage";
 import type { AuditSnapshot } from "../../src/shared/audit";
-import type { BomItem, Quote, Supplier } from "../../src/shared/contracts";
+import {
+  SOURCING_BASES,
+  type BomItem,
+  type Quote,
+  type Supplier,
+} from "../../src/shared/contracts";
 
 const supplier = (id: string, changes: Partial<Supplier> = {}): Supplier => ({
   id,
@@ -185,48 +196,99 @@ describe("audit readiness checks", () => {
     expect(readiness(findings).state).toBe("STRUCTURED_CHECKS_PASSED");
   });
 
-  it("requires a pricing date and judges validity against it", () => {
+  it("checks validity on the saved pricing date, then material due, then the snapshot day", () => {
     const value = snapshot();
+    value.proposal.pricingAsOf = "2026-11-25";
+    value.quotes[0].validThrough = "2026-11-25";
+    expect(pricingDate(value)).toBe("2026-11-25");
+    expect(severity(value, "Q04")).toBe("warning");
+    expect(checks(value)).not.toContain("Q03");
+
     value.proposal.pricingAsOf = null;
-    expect(checks(value)).toContain("T01");
-    const expired = snapshot();
-    expired.quotes[0].validThrough = "2026-11-30";
-    expect(checks(expired)).toContain("Q03");
-    const soon = snapshot();
-    soon.quotes[0].validThrough = "2026-12-20";
-    expect(checks(soon)).toContain("Q04");
-    expect(checks(soon)).not.toContain("Q03");
+    expect(pricingDate(value)).toBe("2026-12-01");
+    expect(severity(value, "Q03")).toBe("blocker");
+    value.quotes[0].validThrough = "2026-12-05";
+    expect(checks(value)).toContain("Q04");
+    value.boms[0].items[0].selectedCost = null;
+    expect(severity(value, "A14")).toBe("blocker");
+
+    value.proposal.materialDueDate = null;
+    expect(pricingDate(value)).toBe("2026-12-16");
+    expect(severity(value, "Q03")).toBe("blocker");
+    expect(checks(value)).not.toContain("A14");
+    expect(checks(value)).not.toContain("Q04");
   });
 
-  it("flags undated, placeholder and inconsistent quote evidence", () => {
+  it("doesn't ask for solicitation, submission or certification details even on a large sole-source bid", () => {
+    const value = snapshot(
+      {},
+      {
+        sourcingBasis: "SOLE_SOURCE",
+        selectedCost: "400000.00",
+        selectionReason: "",
+        analysisMethod: "",
+        analysisNote: "",
+        justificationReference: "",
+      },
+    );
+    value.boms[0].proposalAmount = "3000000.00";
+    Object.assign(value.proposal, {
+      bidType: "SOLE_SOURCE",
+      solicitationReference: "",
+      pricingAsOf: null,
+      submissionReference: "",
+      materialDueDate: null,
+    });
+    expect(checks(value)).toEqual([]);
+    value.proposal.pricingAsOf = "2026-12-10";
+    value.quotes[0].supplierReceivedOn = "2026-12-12";
+    value.boms[0].items[0].analysisMethod = "LTA_PRICE";
+    expect(checks(value)).toEqual([]);
+  });
+
+  it("asks about kickoff, number and customer without requiring a material quote date", () => {
     const value = snapshot();
-    value.quotes[0] = {
-      ...value.quotes[0],
+    Object.assign(value.proposal, {
+      bidType: "",
+      solicitationReference: "",
+      pricingAsOf: null,
+      submittedOn: null,
+      submissionReference: "",
+      materialDueDate: null,
+    });
+    expect(checks(value)).toEqual([]);
+    Object.assign(value.proposal, { number: "", customer: "", kickoffDate: null });
+    expect(find(value, "A01")).toMatchObject({
+      message: "Proposal is missing its number, customer, kickoff date.",
+      severity: "warning",
+    });
+  });
+
+  it.each(["QUOTE", "LTA"] as const)("checks document references and dates for %s", (kind) => {
+    const value = snapshot();
+    const price = value.quotes[0];
+    Object.assign(price, {
+      kind,
       issuedDate: null,
       supplierReceivedOn: null,
       evidenceReference: "TBD",
-    };
+    });
     expect(checks(value)).toEqual(expect.arrayContaining(["Q09", "Q10", "Q11"]));
-    const backwards = snapshot();
-    backwards.quotes[0] = {
-      ...backwards.quotes[0],
-      issuedDate: "2026-11-25",
-      supplierReceivedOn: "2026-11-21",
-    };
-    expect(checks(backwards)).toContain("Q12");
-    const late = snapshot();
-    late.quotes[0].supplierReceivedOn = "2026-12-02";
-    expect(checks(late)).toContain("Q13");
+    price.evidenceReference = "";
+    price.issuedDate = "2026-11-25";
+    price.supplierReceivedOn = "2026-11-21";
+    expect(checks(value)).toEqual(expect.arrayContaining(["Q06", "Q12"]));
   });
 
-  it("requires a price analysis method and a justification for sole sources", () => {
-    expect(checks(snapshot({}, { analysisMethod: "" }))).toContain("P01");
-    expect(checks(snapshot({}, { analysisNote: "" }))).toContain("P02");
-    const sole = checks(snapshot({}, { sourcingBasis: "SOLE_SOURCE" }));
-    expect(sole).toContain("C14");
-    expect(
-      checks(snapshot({}, { sourcingBasis: "SOLE_SOURCE", justificationReference: "SYN-JUST-1" })),
-    ).not.toContain("C14");
+  it("asks how a line was priced only when the basis is missing, regardless of the note", () => {
+    expect(checks(snapshot({}, { selectionReason: "" }))).toEqual([]);
+    expect(checks(snapshot({}, { selectionReason: "OK" }))).toEqual([]);
+    const value = snapshot({}, { sourcingBasis: "" });
+    expect(checks(value)).toEqual(["C05"]);
+    expect(find(value, "C05")).toMatchObject({
+      severity: "warning",
+      message: "How was this line priced? Choose it when you select the source.",
+    });
   });
 
   it("notices a cheaper usable quote and competition that is claimed but missing", () => {
@@ -238,13 +300,46 @@ describe("audit readiness checks", () => {
     expect(checks(one)).toContain("C10");
   });
 
-  it("checks historical prices for a prior reasonableness record and age", () => {
-    const value = snapshot({}, { sourcingBasis: "HISTORICAL", analysisMethod: "PRIOR_PRICE" });
-    value.quotes[0] = { ...value.quotes[0], kind: "HISTORICAL", validThrough: "2025-01-15" };
-    expect(checks(value)).toEqual(expect.arrayContaining(["P03", "P04"]));
-    value.quotes[0].priorReasonablenessReference = "SYN-PA-2025";
-    expect(checks(value)).not.toContain("P03");
-  });
+  it.each(["HISTORICAL", "ESTIMATE"] as const)(
+    "skips supplier validity and evidence checks for %s",
+    (kind) => {
+      const value = snapshot({}, { sourcingBasis: kind, selectionReason: "" });
+      const price = value.quotes[0];
+      Object.assign(price, {
+        kind,
+        validThrough: "2025-01-15",
+        issuedDate: null,
+        supplierReceivedOn: null,
+        evidenceReference: kind === "ESTIMATE" ? "Similar to SYN-P2" : "",
+      });
+      expect(checks(value)).toEqual([]);
+      price.validThrough = "2026-12-05";
+      price.issuedDate = "2026-12-06";
+      if (kind === "HISTORICAL") price.evidenceReference = "TBD";
+      expect(checks(value)).toEqual([]);
+      // Neither a PO nor an estimate represents another supplier bid.
+      value.boms[0].items[0] = line({ selectedQuoteId: "q2" });
+      expect(checks(value)).toEqual(["C10"]);
+    },
+  );
+
+  it.each(["", "  ", " tBd ", "N/A"])(
+    "asks for the basis of an estimate with reference %j",
+    (evidenceReference) => {
+      const value = snapshot({}, { sourcingBasis: "ESTIMATE", selectionReason: "" });
+      value.quotes[0] = quote("q1", "s1", "100", {
+        kind: "ESTIMATE",
+        validThrough: "",
+        evidenceReference,
+      });
+      expect(checks(value)).toEqual(["Q14"]);
+      expect(find(value, "Q14")).toMatchObject({
+        severity: "warning",
+        message: "Estimated price Q-q1: note which similar part or reason it's based on.",
+        fix: { tab: "work", bomId: "b1", itemId: "i1", dialog: "compare" },
+      });
+    },
+  );
 
   it("checks LTA prices against the agreement on the pricing date", () => {
     const value = snapshot({}, { sourcingBasis: "LTA", analysisMethod: "LTA_PRICE" });
@@ -260,40 +355,41 @@ describe("audit readiness checks", () => {
         fileRef: "",
       },
     ];
-    expect(checks(value)).toEqual(expect.arrayContaining(["P09", "P10"]));
-    value.agreements[0].signedDate = "2026-01-01";
-    value.agreements[0].fileRef = "SYN-LTA";
-    expect(checks(value).filter((check) => check.startsWith("P"))).toEqual([]);
+    expect(checks(value)).toEqual(["P09"]);
+    value.agreements[0].signedDate = "2026-12-10";
+    value.agreements[0].expiresDate = null;
+    value.proposal.pricingAsOf = null;
+    expect(severity(value, "P09")).toBe("warning");
+    value.proposal.materialDueDate = null;
+    expect(checks(value)).toEqual([]);
+    value.agreements[0].partNumbers = [];
+    expect(severity(value, "P08")).toBe("warning");
   });
 
-  it("checks supplier exclusion screening and its age", () => {
+  it("does not ask the bid team for eligibility evidence or exclusion screening", () => {
     const value = snapshot();
-    value.suppliers[0] = {
-      ...value.suppliers[0],
-      exclusionResult: "NOT_CHECKED",
-      exclusionCheckedOn: null,
-    };
-    expect(checks(value)).toContain("S06");
-    value.suppliers[0] = {
-      ...value.suppliers[0],
-      exclusionResult: "NO_EXCLUSIONS",
-      exclusionCheckedOn: "2025-06-01",
-    };
-    expect(checks(value)).toContain("S07");
-    // Screening is settled before award: never a blocker for the bid.
-    expect(severity(value, "S07")).toBe("info");
-    value.suppliers[0].exclusionResult = "ACTIVE_EXCLUSION";
-    expect(severity(value, "S05")).toBe("warning");
-    expect(readiness(runAuditChecks(value)).blockers).toBe(0);
+    const vendor = value.suppliers[0];
+    vendor.evidenceNote = "";
+    vendor.exclusionReference = "";
+    vendor.exclusionResult = "NOT_CHECKED";
+    vendor.exclusionCheckedOn = null;
+    expect(checks(value)).toEqual([]);
+    vendor.exclusionResult = "NO_EXCLUSIONS";
+    vendor.exclusionCheckedOn = "2025-06-01";
+    expect(checks(value)).toEqual([]);
+    vendor.exclusionCheckedOn = "2027-06-01";
+    expect(checks(value)).toEqual([]);
+    vendor.exclusionResult = "ACTIVE_EXCLUSION";
+    expect(checks(value)).toEqual([]);
   });
 
   it("requires an independent review of the current BOM version", () => {
     const stale = snapshot();
     stale.reviews[0].bomVersion = 3;
-    expect(checks(stale)).toContain("R01");
+    expect(severity(stale, "R01")).toBe("blocker");
     const self = snapshot();
     self.reviews[0].reviewerId = "u1";
-    expect(checks(self)).toContain("R02");
+    expect(severity(self, "R02")).toBe("blocker");
   });
 
   it("flags unpriced lines, missing codes and make lines with a price", () => {
@@ -302,31 +398,11 @@ describe("audit readiness checks", () => {
     expect(checks(snapshot({}, { sourceType: "MAKE" }))).toContain("A06");
   });
 
-  it("closes the gaps the review found", () => {
-    // A placeholder is not a justification.
-    expect(
-      checks(snapshot({}, { sourcingBasis: "SOLE_SOURCE", justificationReference: "TBD" })),
-    ).toContain("C14");
-    // An ordinary quote can't claim the LTA exemption.
-    const claimed = checks(
-      snapshot({}, { sourcingBasis: "LTA", analysisMethod: "LTA_PRICE", analysisNote: "" }),
-    );
-    expect(claimed).toEqual(expect.arrayContaining(["C17", "P02"]));
+  it("counts only offers available by an explicit pricing cutoff", () => {
     // A competing quote that arrived after pricing was frozen isn't competition.
     const late = snapshot();
     late.quotes[1].supplierReceivedOn = "2026-12-12";
     expect(checks(late)).toContain("C10");
-    // Pricing after submission.
-    const order = snapshot();
-    order.proposal.pricingAsOf = "2026-12-10";
-    expect(checks(order)).toContain("T08");
-    // Completed proposals still need their contract for an audit.
-    const done = snapshot();
-    done.proposal.contractId = null;
-    done.proposal.missing = [];
-    expect(checks(done)).toContain("A01");
-    // A selected price that can't be used leaves the line without a cost.
-    expect(checks(snapshot({}, { selectedCost: null }))).toContain("A14");
   });
 
   it("blocks only what the submission needs", () => {
@@ -335,7 +411,7 @@ describe("audit readiness checks", () => {
       {},
       {
         selectionReason: "",
-        sourcingBasis: "SOLE_SOURCE",
+        sourcingBasis: "",
         analysisMethod: "",
       },
     );
@@ -347,9 +423,8 @@ describe("audit readiness checks", () => {
     };
     questions.suppliers[0] = { ...questions.suppliers[0], evidenceNote: "" };
     const findings = runAuditChecks(questions);
-    for (const check of ["C05", "C14", "P01", "Q06", "Q12"])
+    for (const check of ["C05", "Q06", "Q12"])
       expect(findings.find((row) => row.check === check)?.severity).toBe("warning");
-    expect(findings.find((row) => row.check === "S03")?.severity).toBe("info");
     expect(readiness(findings).state).toBe("REVIEW_REQUIRED");
     // A Buy line with no price, or one whose price can't be used, still blocks.
     expect(severity(snapshot({}, { selectedQuoteId: null, selectedCost: null }), "A04")).toBe(
@@ -360,12 +435,30 @@ describe("audit readiness checks", () => {
     expect(severity(expired, "Q03")).toBe("blocker");
     // A Make line's leftover price isn't in the total.
     expect(severity(snapshot({}, { sourceType: "MAKE" }), "A06")).toBe("warning");
-    // The due date is the team's own; the contract is part of the submission.
-    const due = snapshot();
-    due.proposal.materialDueDate = null;
-    expect(severity(due, "A01")).toBe("warning");
-    due.proposal.contractId = null;
-    expect(severity(due, "A01")).toBe("blocker");
+    const value = snapshot();
+    value.proposal.contractId = null;
+    expect(severity(value, "A01")).toBe("blocker");
+    value.proposal.contractId = "c1";
+    value.proposal.name = "";
+    expect(severity(value, "A01")).toBe("blocker");
+    expect(severity(snapshot({ boms: [] }), "A02")).toBe("blocker");
+    expect(severity(snapshot({ quotes: [] }), "A05")).toBe("blocker");
+    const mixed = snapshot();
+    mixed.boms[0].currency = "MIXED";
+    expect(severity(mixed, "A09")).toBe("blocker");
+    const price = snapshot();
+    price.quotes[0].revision = "B";
+    expect(severity(price, "Q01")).toBe("blocker");
+    price.quotes[0].tiers = [];
+    expect(severity(price, "A10")).toBe("blocker");
+  });
+
+  it("blocks plan errors only when a plan is required", () => {
+    const value = snapshot();
+    value.quotes[0].currency = "EUR";
+    expect(severity(value, "B-currency")).toBe("warning");
+    value.boms[0].proposalAmount = "1000000.00";
+    expect(severity(value, "B-currency")).toBe("blocker");
   });
 
   it("names the reason a selected price can't be used, once", () => {
@@ -375,17 +468,9 @@ describe("audit readiness checks", () => {
     expect(found).toContain("S02");
     expect(found).not.toContain("A14");
     expect(severity(held, "S02")).toBe("blocker");
-  });
-
-  it("makes the pricing date and price analysis blockers when certified data likely applies", () => {
-    const value = snapshot({}, { analysisMethod: "" });
-    value.proposal.pricingAsOf = null;
-    expect(severity(value, "T01")).toBe("warning");
-    expect(severity(value, "P01")).toBe("warning");
-    value.proposal.bidType = "SOLE_SOURCE";
-    value.boms[0].proposalAmount = "3000000.00";
-    expect(severity(value, "T01")).toBe("blocker");
-    expect(severity(value, "P01")).toBe("blocker");
+    held.suppliers = [];
+    expect(severity(held, "S01")).toBe("blocker");
+    expect(checks(held)).not.toContain("A14");
   });
 
   it("doesn't ask for the goal and source narratives, which were removed", () => {
@@ -401,9 +486,9 @@ describe("audit readiness checks", () => {
 
   it("says where each finding is fixed", () => {
     const details = snapshot();
-    details.proposal.solicitationReference = "";
-    expect(find(details, "A15")?.fix).toEqual({ tab: "details", dialog: "proposal" });
-    expect(find(snapshot({}, { selectionReason: "" }), "C05")?.fix).toEqual({
+    details.proposal.kickoffDate = null;
+    expect(find(details, "A01")?.fix).toEqual({ tab: "details", dialog: "proposal" });
+    expect(find(snapshot({}, { sourcingBasis: "" }), "C05")?.fix).toEqual({
       tab: "work",
       bomId: "b1",
       itemId: "i1",
@@ -422,9 +507,6 @@ describe("audit readiness checks", () => {
       supplierId: "s1",
       dialog: "supplier",
     });
-    const screening = snapshot();
-    screening.suppliers[0] = { ...screening.suppliers[0], exclusionCheckedOn: null };
-    expect(find(screening, "S06")?.fix).toEqual({ supplierId: "s1", dialog: "supplier" });
     const stale = snapshot();
     stale.reviews[0].bomVersion = 3;
     expect(find(stale, "R01")?.fix).toEqual({ tab: "work", bomId: "b1", anchor: "review" });
@@ -452,8 +534,46 @@ describe("audit readiness checks", () => {
 });
 
 describe("audit package", () => {
+  it.each([
+    ["QUOTE", "Supplier quote", "COMPETITIVE", "SYN-Q1", "SYN-DOC-1"],
+    ["LTA", "Price agreement", "LTA", "SYN-LTA1", "Agreement schedule A"],
+    ["HISTORICAL", "PO history", "HISTORICAL", "PO-987", ""],
+    ["ESTIMATE", "Estimate", "ESTIMATE", "E-321", "Similar to SYN-P2"],
+  ] as const)(
+    "exports how a %s line was priced and omits retired fields",
+    async (kind, source, basis, quoteNumber, evidenceReference) => {
+      const value = snapshot(
+        { quotes: [quote("q1", "s1", "100", { kind, quoteNumber, evidenceReference })] },
+        {
+          sourcingBasis: basis,
+          selectionReason: "For the first lot",
+          analysisNote: "Retired comparison",
+          justificationReference: "Retired justification",
+        },
+      );
+      const text = new TextDecoder().decode((await buildAuditPackage(value)).zip);
+      expect(text).toContain('"How it was priced","Note"');
+      const detail = `"${source}","${quoteNumber}","${evidenceReference}","${SOURCING_BASES[basis]}","For the first lot"`;
+      // Both the BOM cost buildup and the source selection log have the same details.
+      expect(text.split(detail)).toHaveLength(3);
+      expect(text).not.toMatch(
+        /Price analysis method|Comparison and conclusion|Justification reference|Retired comparison|Retired justification/i,
+      );
+      expect(text).not.toMatch(
+        /Solicitation reference|Bid type|Submitted on|Submission reference|Pricing as of|SYN-RFP-1|SYN-SUB-1/i,
+      );
+      expect(text).not.toMatch(
+        /Eligibility evidence|Exclusion (check|record|search)|SYN-SAM-001|Synthetic approval record|Historical price/i,
+      );
+      if (kind === "ESTIMATE" || kind === "HISTORICAL")
+        expect(text).not.toContain("ORIGINAL DOCUMENT NOT INCLUDED");
+      if (kind === "ESTIMATE") expect(text).not.toContain("2027-06-30");
+      if (kind === "HISTORICAL") expect(text).toContain('"PO number","Supplier"');
+    },
+  );
+
   it("builds the numbered folders, placeholders and a manifest that matches", async () => {
-    const value = snapshot();
+    const value = snapshot({}, { sourcingBasis: "" });
     value.proposal.pricingAsOf = null;
     const result = await buildAuditPackage(value);
     expect(result.name).toBe("SYN-001__AUDIT__2026-12-16__183005Z__V0003.zip");
@@ -466,8 +586,8 @@ describe("audit package", () => {
     expect(text).not.toMatch(/DCMA approved|DCAA certified|audit guaranteed|100% compliant/i);
     // Counts and labels use the bid-side severities.
     expect(text).toMatch(/\d+ blockers, \d+ questions, \d+ notes/);
-    expect(text).toContain('"Question","T01",');
-    expect(result.findings.some((row) => row.check === "T01")).toBe(true);
+    expect(text).toContain('"Question","C05",');
+    expect(text).toContain("Quote and agreement validity checked for 2026-12-01.");
     // The manifest's digest of the readme matches the readme's bytes.
     const manifestAt = text.indexOf('{\n  "package"');
     const manifest = JSON.parse(text.slice(manifestAt, text.indexOf("\n}", manifestAt) + 2)) as {

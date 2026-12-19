@@ -230,16 +230,16 @@ test("real users can intake, structure, source, export and independently complet
   dialog = page.getByRole("dialog");
   const supplier = await db.supplier.findUniqueOrThrow({ where: { name: supplierName } });
   await dialog.getByLabel("Supplier", { exact: true }).selectOption(supplier.id);
-  await dialog.getByLabel("Quote / agreement reference", { exact: true }).fill(`${tag}-Q1`);
+  await dialog.getByLabel("Quote number", { exact: true }).fill(`${tag}-Q1`);
   await dialog.getByLabel("Lead time (days)", { exact: true }).fill("21");
   await dialog.getByLabel("Valid through", { exact: true }).fill("2099-12-31");
   await dialog.getByLabel("Range 1 unit price", { exact: true }).fill("10.25");
   await dialog.getByLabel("NRE", { exact: true }).fill("5.00");
   await dialog
-    .getByLabel(/Controlled evidence reference/)
+    .getByLabel("Where the quote is saved", { exact: true })
     .fill("Synthetic test reference, no attachment or external delivery.");
   await expect(dialog.getByRole("button", { name: "Attach file" })).toBeDisabled();
-  await dialog.getByRole("button", { name: "Record pricing evidence", exact: true }).click();
+  await dialog.getByRole("button", { name: "Record quote", exact: true }).click();
   await saved(page);
   await page
     .getByRole("row")
@@ -248,10 +248,10 @@ test("real users can intake, structure, source, export and independently complet
     .click();
   dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("$107.50");
-  await expect(dialog.getByRole("button", { name: "Select this source" })).toBeDisabled();
+  await expect(dialog.getByLabel("How it was priced", { exact: true })).toHaveValue("");
   await dialog
-    .getByLabel("Selection rationale", { exact: false })
-    .fill("Lowest compatible total cost; requirements and evidence checked.");
+    .getByLabel("Note", { exact: true })
+    .fill("Lowest compatible total cost; requirements checked.");
   await dialog.getByRole("button", { name: "Select this source", exact: true }).click();
   await saved(page);
   await expect(page.getByRole("row").filter({ hasText: buyPart })).toContainText("$107.50");
@@ -524,14 +524,15 @@ test("the manager menu groups pricing and supplier pages under their active item
     "Action Item Board",
     "Analytics",
     "RFQs",
-    "Pricing",
+    "Quotes & Agreements",
     "Suppliers",
-    "People & roles",
+    "People & Roles",
     "Configuration",
   ]);
   for (const [section, primary, secondary, first, second] of [
-    ["Pricing", "Quotes & prices", "Price agreements", "quotes", "ltas"],
-    ["Suppliers", "Suppliers", "Alternate sources", "suppliers", "sources"],
+    ["Quotes & Agreements", "Quotes", "Price Agreements", "quotes", "ltas"],
+    ["Suppliers", "Suppliers", "Alternate Sources", "suppliers", "sources"],
+    ["Configuration", "Configuration", "Data Sources", "config", "data"],
   ]) {
     await navigate(page, section);
     const item = menu.getByRole("button", { name: section, exact: true });
@@ -543,8 +544,10 @@ test("the manager menu groups pricing and supplier pages under their active item
       await expect(sectionTab(page, section, title)).toHaveAttribute("aria-current", "page");
     };
     await expectActive(primary, first);
-    if (section === "Pricing") {
-      await expect(page.getByRole("button", { name: "Agreement prices" })).toBeVisible();
+    if (section === "Quotes & Agreements") {
+      // The agreement prices list the same agreements as the Price Agreements tab.
+      await page.getByRole("button", { name: "Agreement Prices", exact: true }).click();
+      await expect(page.getByText(/agreements? in effect/).first()).toBeVisible();
     }
     await sectionTab(page, section, secondary).click();
     await expectActive(secondary, second);
@@ -579,12 +582,15 @@ test("every tracker page opens without errors or sideways scrolling", async ({ p
       ["Overview", "Overview"],
       ["Action Item Board", "Action Item Board"],
       ["Proposal Tracker", "Proposal Tracker"],
-      ["Pricing", "Quotes & prices"],
-      ["Pricing", "Price agreements", true],
+      ["Quotes & Agreements", "Quotes"],
+      ["Quotes & Agreements", "Price Agreements", true],
       ["Suppliers", "Suppliers"],
-      ["Suppliers", "Alternate sources", true],
+      ["Suppliers", "Alternate Sources", true],
       ["Analytics", "Analytics"],
       ["Configuration", "Configuration"],
+      ["Configuration", "Data Sources", true],
+      // The About link is on the tracker's pages, so go back to one first.
+      ["Configuration", "Configuration", true],
       ["About", "About"],
     ] as const) {
       if (tab) await sectionTab(page, name, heading).click();
@@ -592,11 +598,11 @@ test("every tracker page opens without errors or sideways scrolling", async ({ p
       await expect(
         page.getByRole("heading", { level: 1, name: heading, exact: true }),
       ).toBeVisible();
-      if (name === "Pricing" || name === "Suppliers") {
+      if (name === "Quotes & Agreements" || name === "Suppliers") {
         const tabs = page.getByRole("navigation", { name }).locator(".workspace-tabs");
         expect(await tabs.evaluate((row) => row.scrollWidth - row.clientWidth)).toBe(0);
       }
-      if (tab) {
+      if (tab && (await page.locator(".page-head .page-actions").count())) {
         const actions = page.locator(".page-head .page-actions");
         expect(await actions.evaluate((row) => row.scrollWidth - row.clientWidth)).toBe(0);
       }

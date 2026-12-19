@@ -62,8 +62,8 @@ function entries(request: DeleteRequest): Entry[] {
 
 function describe(request: DeleteRequest, list: Entry[]) {
   if (request.kind === 'agreements')
-    return 'It’s removed from Price agreements, LTA analytics and goal counts for everyone.';
-  if (request.kind === 'sources') return 'It’s removed from Alternate sources for everyone.';
+    return 'It’s removed from Price Agreements, LTA analytics and goal counts for everyone.';
+  if (request.kind === 'sources') return 'It’s removed from Alternate Sources for everyone.';
   const proposals = list.filter((e) => store.get(e.id)).length;
   const tasks = list.length - proposals;
   const parts = [];

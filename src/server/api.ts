@@ -10,6 +10,7 @@ import {
   requireUser,
   sessionUser,
 } from "./auth";
+import { dataSources, getBom, poHistory, searchParts } from "./dataSources";
 import { errorResponse, jsonBody, response, sameOrigin } from "./http";
 import { saveTracker } from "./tracker/ops";
 import { saveSchema } from "./tracker/schema";
@@ -61,6 +62,22 @@ export const api = {
     return response({ ok: true, message: "Choose who you are." }, 200, { "Set-Cookie": cookie });
   }),
   workspace: handle(async (request) => response(await workspace(await requireUser(request)))),
+  dataSources: handle(async (request) => {
+    await requireUser(request);
+    return response(dataSources());
+  }),
+  dataParts: handle(async (request) => {
+    await requireUser(request);
+    return response(await searchParts(new URL(request.url).searchParams));
+  }),
+  dataBom: handle(async (request) => {
+    await requireUser(request);
+    return response(await getBom(new URL(request.url).searchParams));
+  }),
+  dataPoHistory: handle(async (request) => {
+    await requireUser(request);
+    return response(await poHistory(new URL(request.url).searchParams));
+  }),
   /**
    * A small marker that changes whenever anyone saves anything. Open pages ask for it now and
    * then and reload the workspace only when it moved, so everyone sees the same data.
@@ -113,6 +130,10 @@ const routes: Record<string, Handler> = {
   "POST /api/auth/login": api.login,
   "POST /api/auth/logout": api.logout,
   "GET /api/workspace": api.workspace,
+  "GET /api/data/sources": api.dataSources,
+  "GET /api/data/parts": api.dataParts,
+  "GET /api/data/bom": api.dataBom,
+  "GET /api/data/po-history": api.dataPoHistory,
   "GET /api/changes": api.changes,
   "POST /api/actions": api.actions,
   "POST /api/audit-package": api.auditPackage,

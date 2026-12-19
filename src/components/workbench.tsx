@@ -16,6 +16,7 @@ import {
 } from "./workspace-pages";
 import { WorkspaceDialogs, type DialogState } from "./workspace-dialogs";
 import { PeoplePage } from "./people";
+import { DataSourcesPage } from "./data-sources";
 import { SlideGroup } from "./motion";
 import { go, NAVIGATION, useLocation, type NavItem, type View } from "./navigation";
 import { BrandLockup, BrandMark, Icon } from "./ui";
@@ -461,6 +462,7 @@ export function Workbench() {
           {view === "suppliers" ? <SuppliersPage {...props} /> : null}
           {view === "inbox" ? <InboxPage {...props} /> : null}
           {view === "people" && manager ? <PeoplePage {...props} /> : null}
+          {view === "data" ? <DataSourcesPage /> : null}
         </main>
       )}
       {dialog ? (

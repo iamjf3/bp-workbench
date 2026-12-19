@@ -201,7 +201,7 @@ export function CustomColumnModal({ open, onClose, column, tracker, after }: { o
         )}
         <Field label="Show on" hint="Which trackers get this column." group>
           <div className="cat-checks">
-            {[...L.categories, { id: LTA_TRACKER, name: 'Price agreements', color: '#1F3F66' }].map((c) => {
+            {[...L.categories, { id: LTA_TRACKER, name: 'Price Agreements', color: '#1F3F66' }].map((c) => {
               const on = cats.includes(c.id);
               return (
                 <button key={c.id} type="button" className={cx('cat-check', on && 'is-on')} aria-pressed={on} onClick={() => setCats(on ? cats.filter((x) => x !== c.id) : [...cats, c.id])} style={{ ['--cat' as string]: c.color }}>

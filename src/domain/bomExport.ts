@@ -1,6 +1,7 @@
 /**
- * The BOM download: a "BOM" tab in the standard costed-BOM template's column order, and a
- * "Planning BOM" tab with a cost line per top-level assembly and a material breakdown.
+ * The BOM download: a "BOM Hierarchy" tab in the standard costed-BOM template's column order,
+ * and a "Planning BOM" tab with a cost line per top-level assembly and where the material money
+ * comes from: quotes (and agreements), PO history, or estimates from similar parts.
  * Everything comes from the BOM, its selected sources and the proposal's packaging prices.
  */
 import type {
@@ -12,7 +13,7 @@ import type {
   Rfq,
   Supplier,
 } from "../shared/contracts";
-import { quoteBreakdown, type QuoteBreakdown } from "./commercial";
+import { quoteBreakdown, undatedPrice, type QuoteBreakdown } from "./commercial";
 import { packagingTotal, unitPriceFor } from "./packaging";
 import { cents } from "./smallBusiness";
 import { createWorkbook, type Cell, type CellStyle, type Column } from "./xlsx";
@@ -242,13 +243,19 @@ export function bomExportLines({ bom, quotes, suppliers, rfqs }: Input): BomExpo
       leadWeeks: quote ? Math.ceil(quote.leadTimeDays / 7) : null,
       notes: item.exceptionsNote || null,
       quoteNumber: quote?.quoteNumber ?? null,
-      validity: quote && quote.kind !== "HISTORICAL" ? usDate(quote.validThrough) : null,
+      validity: quote && !undatedPrice(quote.kind) ? usDate(quote.validThrough) : null,
       vendorStatus: supplier
         ? supplier.eligibility === "ELIGIBLE" && supplier.exclusionResult !== "ACTIVE_EXCLUSION"
           ? "OK"
           : "Not OK"
         : null,
-      basis: quote ? (quote.kind === "HISTORICAL" ? "Historical" : "Quote") : null,
+      basis: quote
+        ? quote.kind === "HISTORICAL"
+          ? "Historical"
+          : quote.kind === "ESTIMATE"
+            ? "Estimate"
+            : "Quote"
+        : null,
       anc: has("ANC"),
       sb: supplier?.businessSize === "SMALL" ? "X" : null,
       sdb: has("SDB"),
@@ -288,6 +295,7 @@ export function planning(input: Input, lines = bomExportLines(input)) {
     if (!line.cost || !line.quote) continue;
     const total = toCents(line.cost.total);
     if (line.quote.kind === "HISTORICAL") breakdown.historical += total;
+    else if (line.quote.kind === "ESTIMATE") breakdown.estimate += total;
     else breakdown.quoted += total;
   }
   for (const top of lines.filter((line) => line.level === 0)) {
@@ -436,7 +444,11 @@ export function bomWorkbook(input: Input): Uint8Array {
       styled("Percent", "header"),
     ],
     ["Quoted", money(breakdown.quoted), styled(share(breakdown.quoted), "percent")],
-    ["Historical", money(breakdown.historical), styled(share(breakdown.historical), "percent")],
+    [
+      "Historical (PO history)",
+      money(breakdown.historical),
+      styled(share(breakdown.historical), "percent"),
+    ],
     ["Estimates", money(breakdown.estimate), styled(share(breakdown.estimate), "percent")],
     [
       styled("Total", "bold"),
@@ -449,7 +461,7 @@ export function bomWorkbook(input: Input): Uint8Array {
   }));
   return createWorkbook([
     {
-      name: "BOM",
+      name: "BOM Hierarchy",
       rows: bomRows,
       columns: BOM_COLUMNS.map(({ width, hidden }) => ({ width, hidden })),
       headerRow: 1,

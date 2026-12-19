@@ -80,7 +80,7 @@ export function proposalDto(value: ProposalRecord, boms: BomRecord[], catalog: C
     missing: [
       value.status !== "COMPLETE" && !value.name && "name",
       value.status !== "COMPLETE" && !value.contractId && "contract",
-      value.status !== "COMPLETE" && !value.materialDueDate && "due date",
+      value.status !== "COMPLETE" && !value.kickoffDate && "kickoff date",
     ].filter((item): item is string => Boolean(item)),
     ...cardDetails({ ...value, boms }, catalog),
     bidType: value.bidType,
@@ -350,13 +350,14 @@ export async function workspace(user: User): Promise<Workspace> {
     agreements: [...(catalog.records.get("agreements")?.values() ?? [])]
       .map((value) => value as Agreement)
       .sort((a, b) => a.supplier.localeCompare(b.supplier))
-      .map(({ id, supplier, partNumbers, signedDate, expiresDate, fileRef }) => ({
+      .map(({ id, supplier, partNumbers, signedDate, expiresDate, fileRef, program }) => ({
         id,
         supplier,
         partNumbers,
         signedDate,
         expiresDate,
         fileRef,
+        program: program ?? "",
       })),
     boms: boms.map((value) => bomDto(value, quoteRows, supplierRows)),
     suppliers: supplierRows,

@@ -23,7 +23,7 @@ type GoalFilter = 'all' | 'yes' | 'no';
 type KindFilter = 'all' | 'lta' | 'other';
 const KINDS: KindFilter[] = ['all', 'lta', 'other'];
 
-/** Price agreements of 6 months or more. LTAs (12+ months, or marked by hand) count toward the goal. */
+/** Price Agreements of 6 months or more. LTAs (12+ months, or marked by hand) count toward the goal. */
 
 export function Ltas() {
   const L = useLookups();
@@ -138,7 +138,7 @@ export function Ltas() {
   return (
     <div className="page page-ltas">
       <div className="page-head">
-        <h1>Price agreements</h1>
+        <h1>Price Agreements</h1>
         <span className="page-meta">{ltaCount} LTA{ltaCount === 1 ? '' : 's'}</span>
         <div className="page-actions">
           <Button icon={<IconDownload size={17} />} onClick={exportCSV} disabled={!list.length}>
@@ -298,7 +298,7 @@ export function Ltas() {
             )}
           </div>}
 
-          {narrow && <ul className="lta-cards" aria-label="Price agreements">
+          {narrow && <ul className="lta-cards" aria-label="Price Agreements">
             {list.map((a) => (
               <li key={a.id}>
                 <button type="button" className={cx('lta-card', `is-${statusOf(a)}`)} onClick={() => setEditor({ agreement: a })}>
@@ -353,7 +353,7 @@ export function Ltas() {
                 </>
               )}
               <a className="link-btn" href="#/sources">
-                Alternate sources
+                Alternate Sources
               </a>
               {' · '}
               <a className="link-btn" href="#/analytics?focus=lta" onClick={(e) => { e.preventDefault(); navigate('analytics', { focus: 'lta' }); }}>

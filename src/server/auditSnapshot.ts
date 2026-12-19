@@ -88,9 +88,9 @@ export async function auditSnapshot(
       ]);
       const quoteRows = quotes.map(quoteDto);
       // Prices are judged as of the proposal's pricing date, so an old proposal keeps its prices.
-      const asOf = proposal.pricingAsOf
-        ? new Date(`${dateOnly(proposal.pricingAsOf)}T00:00:00.000Z`)
-        : new Date();
+      // The same date the audit checks use: pricing date, else material quote due, else today.
+      const priced = proposal.pricingAsOf ?? proposal.materialDueDate;
+      const asOf = priced ? new Date(`${dateOnly(priced)}T00:00:00.000Z`) : new Date();
       const supplierRows = suppliers.map(supplierDto);
       const agreementIds = new Set(quotes.map((quote) => quote.agreementId).filter(Boolean));
       const agreements = [...(catalog.records.get("agreements")?.values() ?? [])]

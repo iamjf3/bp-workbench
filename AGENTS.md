@@ -34,9 +34,14 @@ no employer or customer branding. Keep its dependencies, source history and data
 - Authentication, authorization, validation, ownership and audit run on the server.
 - Shared RFQs preserve part revision, quality requirements, supplier audience and separate
   proposal quantity scenarios. Never turn quote alternatives into purchase commitments.
-- Quotes, historical pricing and LTAs are distinct evidence. Currency conversion is not implicit.
+- Supplier quotes, agreement prices, PO history and estimates are distinct kinds of price.
+  Currency conversion is not implicit.
 - Reviews are bound to the priced BOM revision. No self-approval; later edits invalidate approval.
-- No external email, supplier portal, purchasing, inventory, planning or corporate integration in v1.
+- No external email, supplier portal, purchasing, inventory or planning integration in v1.
+  Company data (parts list, BOM structures, PO history) is read only, through the data sources in
+  `src/server/dataSources.ts`: demo data by default, set per deployment in the server's settings
+  (docs/DATA_SOURCES.md). Never write back to them, and never put their addresses or tokens in
+  source control.
 - File ingestion must fail closed until approved storage/scanning is configured; never label a
   structural PDF check as malware clearance. The tracker's spreadsheet import reads the file in the
   browser and sends only the reviewed rows, which the server validates; the file is never uploaded.

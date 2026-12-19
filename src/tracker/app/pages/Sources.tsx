@@ -59,7 +59,7 @@ export function Sources() {
   return (
     <div className="page page-sources">
       <div className="page-head">
-        <h1>Alternate sources</h1>
+        <h1>Alternate Sources</h1>
         <span className="page-meta">
           {parts} part{parts === 1 ? '' : 's'}
         </span>

@@ -4,7 +4,18 @@ import { SlideGroup } from "./motion";
 import { useState, type ReactNode } from "react";
 import type { Bom, BomItem, Proposal, Rfq } from "@/shared/contracts";
 import type { PageProps } from "./workbench";
-import { Badge, EmptyState, Icon, Progress, downloadContent, formatDate, label, money } from "./ui";
+import {
+  Badge,
+  EmptyState,
+  Icon,
+  Progress,
+  downloadContent,
+  formatDate,
+  kindLabel,
+  label,
+  money,
+} from "./ui";
+import { undatedPrice } from "@/domain/commercial";
 import { SmallBusinessPlanPanel } from "./small-business-plan";
 import { AuditExportPanel, useAuditFix } from "./audit-export";
 import { PackagingPanel, PackagingSwitch } from "./packaging";
@@ -509,11 +520,9 @@ export function ProposalWorkspace(
         </span>
         <span>
           <small>Material quote due</small>
-          <strong>{formatDate(proposal.materialDueDate)}</strong>
-        </span>
-        <span>
-          <small>Bid type</small>
-          <strong>{label(proposal.bidType)}</strong>
+          <strong>
+            {proposal.materialDueDate ? formatDate(proposal.materialDueDate) : "Not given"}
+          </strong>
         </span>
         <PackagingSwitch data={data} act={act} proposal={proposal} />
         <Ownership {...props} proposal={proposal} />
@@ -569,7 +578,7 @@ export function ProposalWorkspace(
           ["details", "Details"],
           ["sbplan", "Small business plan"],
           ["packaging", "Packaging"],
-          ["evidence", "Pricing"],
+          ["evidence", "Quotes"],
           ["reviews", "Reviews"],
           ["audit", "Audit & export"],
         ].map(([id, title]) => (
@@ -658,12 +667,14 @@ export function ProposalWorkspace(
               <dd>{proposal.customer || "Not set"}</dd>
             </div>
             <div>
-              <dt>Material quote due</dt>
-              <dd>{formatDate(proposal.materialDueDate)}</dd>
+              <dt>Kickoff</dt>
+              <dd>{formatDate(proposal.kickoffDate)}</dd>
             </div>
             <div>
-              <dt>Bid type</dt>
-              <dd>{label(proposal.bidType)}</dd>
+              <dt>Material quote due</dt>
+              <dd>
+                {proposal.materialDueDate ? formatDate(proposal.materialDueDate) : "Not given"}
+              </dd>
             </div>
             <div>
               <dt>Last updated</dt>
@@ -955,7 +966,7 @@ export function ProposalWorkspace(
           <QuoteTable
             {...props}
             quotes={data.quotes.filter((quote) => quotedPartNumbers.has(quote.partNumber))}
-            title="Pricing evidence for this BOM"
+            title="Quotes for this proposal's parts"
           />
         </section>
       ) : null}
@@ -1200,12 +1211,12 @@ function BomTable(
                           ? "orange"
                           : item.coverage === "UNPRICED"
                             ? "neutral"
-                            : item.coverage === "HISTORICAL"
+                            : item.coverage === "HISTORICAL" || item.coverage === "ESTIMATE"
                               ? "amber"
                               : "teal"
                       }
                     >
-                      {item.coverage === "UNPRICED" ? "Not sourced" : label(item.coverage)}
+                      {coverageLabel(item.coverage)}
                     </Badge>
                     {quote ? (
                       <span>
@@ -1412,7 +1423,7 @@ export function RfqPage(props: PageProps) {
                         </td>
                         <td>
                           <Badge tone={item.coverage === "UNPRICED" ? "neutral" : "teal"}>
-                            {label(item.coverage)}
+                            {coverageLabel(item.coverage)}
                           </Badge>
                         </td>
                         <td>
@@ -1547,9 +1558,18 @@ function RfqCard({ data, act, rfq }: PageProps & { rfq: Rfq }) {
   );
 }
 
+function coverageLabel(coverage: BomItem["coverage"]) {
+  return coverage === "MAKE"
+    ? "Make"
+    : coverage === "UNPRICED"
+      ? "Not sourced"
+      : kindLabel(coverage);
+}
+
 export function QuotesPage(props: PageProps) {
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("ALL");
+  const text = search.toLowerCase();
   const quotes = props.data.quotes.filter(
     (quote) =>
       (kind === "ALL" || quote.kind === kind) &&
@@ -1560,12 +1580,12 @@ export function QuotesPage(props: PageProps) {
       ]
         .join(" ")
         .toLowerCase()
-        .includes(search.toLowerCase()),
+        .includes(text),
   );
   return (
     <div className="page-stack">
       <PageHeading
-        title="Quotes & prices"
+        title="Quotes"
         actions={
           <button
             className="button teal"
@@ -1573,17 +1593,18 @@ export function QuotesPage(props: PageProps) {
             type="button"
           >
             <Icon name="plus" size={17} />
-            Record pricing evidence
+            Record quote
           </button>
         }
       />
       <div className="filter-bar">
         <SlideGroup active={kind} className="segmented">
           {[
-            ["ALL", "All evidence"],
-            ["QUOTE", "Quotes"],
-            ["LTA", "Agreement prices"],
-            ["HISTORICAL", "Historical"],
+            ["ALL", "All"],
+            ["QUOTE", "Supplier Quotes"],
+            ["LTA", "Agreement Prices"],
+            ["HISTORICAL", "PO History"],
+            ["ESTIMATE", "Estimates"],
           ].map(([id, title]) => (
             <button
               key={id}
@@ -1599,15 +1620,153 @@ export function QuotesPage(props: PageProps) {
         <div className="search-field">
           <Icon name="search" size={17} />
           <input
-            aria-label="Search pricing evidence"
+            aria-label="Search quotes"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Part, reference or supplier"
           />
         </div>
       </div>
-      <QuoteTable {...props} quotes={quotes} />
+      {kind === "LTA" ? (
+        <AgreementPrices {...props} search={text} />
+      ) : (
+        <QuoteTable {...props} quotes={quotes} />
+      )}
     </div>
+  );
+}
+
+/**
+ * Every agreement that hasn't ended, with the prices recorded for each of its parts. The same
+ * agreements as the Price Agreements tab, so the counts agree; parts with no price say so.
+ */
+function AgreementPrices({ data, open, search }: PageProps & { search: string }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const agreements = data.agreements.filter(
+    (agreement) =>
+      (!agreement.expiresDate || agreement.expiresDate >= today) &&
+      [agreement.supplier, agreement.program ?? "", ...agreement.partNumbers]
+        .join(" ")
+        .toLowerCase()
+        .includes(search),
+  );
+  const priced = (agreementId: string, part: string) =>
+    data.quotes.filter(
+      (quote) =>
+        quote.kind === "LTA" &&
+        quote.agreementId === agreementId &&
+        quote.partNumber.toUpperCase() === part.toUpperCase(),
+    );
+  const parts = agreements.flatMap((agreement) =>
+    agreement.partNumbers.map((part) => priced(agreement.id, part).length > 0),
+  );
+  if (!agreements.length)
+    return (
+      <section className="panel">
+        <EmptyState title="No price agreements in effect" icon="quote" />
+      </section>
+    );
+  return (
+    <section className="panel">
+      <header className="panel-header">
+        <h2>
+          {agreements.length} agreement{agreements.length === 1 ? "" : "s"} in effect
+        </h2>
+        <span className="muted">
+          {parts.filter(Boolean).length} of {parts.length} parts have a price
+        </span>
+      </header>
+      <div className="table-scroll">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Agreement</th>
+              <th>Part</th>
+              <th>Price</th>
+              <th>Ends</th>
+              <th>
+                <span className="sr-only">Details</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {agreements.flatMap((agreement) =>
+              (agreement.partNumbers.length ? agreement.partNumbers : [""]).map((part, index) => {
+                const prices = part ? priced(agreement.id, part) : [];
+                return (
+                  <tr key={`${agreement.id}-${part}`} className={index ? "is-continued" : ""}>
+                    <td>
+                      {index === 0 ? (
+                        <>
+                          <strong>{agreement.supplier}</strong>
+                          {agreement.program ? (
+                            <span className="cell-sub">{agreement.program}</span>
+                          ) : null}
+                        </>
+                      ) : null}
+                    </td>
+                    <td className="mono">{part || "No parts listed"}</td>
+                    <td>
+                      {prices.length ? (
+                        prices.map((quote) => (
+                          <span className="cell-sub" key={quote.id}>
+                            {quote.tiers.length
+                              ? quote.tiers
+                                  .map(
+                                    (tier) =>
+                                      `${tier.min}–${tier.max || "∞"}: ${money(tier.unitPrice, quote.currency, 6)}`,
+                                  )
+                                  .join(" · ")
+                              : quote.packCost
+                                ? `${money(quote.packCost, quote.currency)} per pack of ${quote.packQuantity}`
+                                : "See details"}
+                          </span>
+                        ))
+                      ) : (
+                        <Badge tone="neutral">No price recorded</Badge>
+                      )}
+                    </td>
+                    <td>
+                      {index === 0
+                        ? agreement.expiresDate
+                          ? formatDate(agreement.expiresDate)
+                          : "No end date"
+                        : null}
+                    </td>
+                    <td>
+                      {prices.length ? (
+                        <button
+                          className="button secondary compact"
+                          type="button"
+                          onClick={() => open({ type: "quoteDetails", quoteId: prices[0]!.id })}
+                        >
+                          View details
+                        </button>
+                      ) : part ? (
+                        <button
+                          className="button secondary compact"
+                          type="button"
+                          onClick={() =>
+                            open({
+                              type: "quote",
+                              kind: "LTA",
+                              agreementId: agreement.id,
+                              partNumber: part,
+                            })
+                          }
+                        >
+                          Add price
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                );
+              }),
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 
@@ -1627,7 +1786,7 @@ function QuoteTable({
             type="button"
             onClick={() => open({ type: "quote" })}
           >
-            Record evidence
+            Record quote
           </button>
         </header>
       ) : null}
@@ -1638,7 +1797,7 @@ function QuoteTable({
               <tr>
                 <th>Part / quote reference</th>
                 <th>Supplier</th>
-                <th>Evidence type</th>
+                <th>Type</th>
                 <th>Quantity ranges</th>
                 <th>Valid through</th>
                 <th>Lead time</th>
@@ -1661,10 +1820,9 @@ function QuoteTable({
                       "Unknown supplier"}
                   </td>
                   <td>
-                    <Badge tone={quote.kind === "HISTORICAL" ? "amber" : "teal"}>
-                      {label(quote.kind)}
+                    <Badge tone={undatedPrice(quote.kind) ? "amber" : "teal"}>
+                      {kindLabel(quote.kind)}
                     </Badge>
-                    <small className="cell-sub">Analyst-recorded</small>
                   </td>
                   <td>
                     {quote.tiers.map((tier, index) => (
@@ -1675,8 +1833,10 @@ function QuoteTable({
                   </td>
                   <td>
                     {quote.kind === "HISTORICAL"
-                      ? "N/A — historical"
-                      : formatDate(quote.validThrough)}
+                      ? `PO ${formatDate(quote.validThrough)}`
+                      : quote.kind === "ESTIMATE"
+                        ? "—"
+                        : formatDate(quote.validThrough)}
                   </td>
                   <td>{quote.leadTimeDays} days</td>
                   <td>
@@ -1695,11 +1855,11 @@ function QuoteTable({
         </div>
       ) : (
         <EmptyState
-          title="No pricing evidence yet"
+          title="No quotes yet"
           icon="quote"
           action={
             <button type="button" className="button teal" onClick={() => open({ type: "quote" })}>
-              Record pricing evidence
+              Record quote
             </button>
           }
         />

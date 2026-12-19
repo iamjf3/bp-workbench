@@ -14,12 +14,12 @@ import {
   type AnalysisMethod,
   type SourcingBasis,
 } from "@/shared/contracts";
-const RESTRICTED: string[] = ["SOLE_SOURCE", "SINGLE_SOURCE", "DIRECTED_SOURCE"];
 import {
   compatibleQuote,
   deriveBomMetrics,
   quoteCost,
   requirementKey,
+  undatedPrice,
   validQuantity,
   validateQuoteCommercial,
 } from "@/domain/commercial";
@@ -40,6 +40,7 @@ import {
 } from "./tracker/cards";
 import { removeCard } from "./tracker/ops";
 import { peopleAction } from "./people";
+import { poHistory } from "./dataSources";
 import { isPlaceholder } from "@/domain/auditChecks";
 
 const text = (max = 200) => z.string().trim().max(max);
@@ -99,7 +100,7 @@ const quoteSchema = z
       .toUpperCase()
       .regex(/^[A-Z]{3}$/),
     leadTimeDays: z.number().int().min(0).max(3650),
-    kind: z.enum(["QUOTE", "LTA", "HISTORICAL"]),
+    kind: z.enum(["QUOTE", "LTA", "HISTORICAL", "ESTIMATE"]),
     moq: units,
     tiers: z
       .array(z.object({ min: units, max: units.nullable(), unitPrice: decimal }).strict())
@@ -249,8 +250,9 @@ const proposalFields = {
   name: required(200),
   customer: required(200),
   contractId: id,
-  materialDueDate: date,
-  bidType: z.enum(["COMPETITIVE", "SOLE_SOURCE"]),
+  // Not every request gives a material quote due date.
+  materialDueDate: date.nullable(),
+  bidType: z.enum(["COMPETITIVE", "SOLE_SOURCE"]).optional(),
   notes: text(10000),
   category: id,
   kickoffDate: date.nullable(),
@@ -378,6 +380,8 @@ async function execute(
         ...proposalFields,
         ...contractFields,
         notes: proposalFields.notes.default(""),
+        materialDueDate: proposalFields.materialDueDate.default(null),
+        packagingRequired: z.boolean().default(true),
         category: id.default("production"),
         kickoffDate: proposalFields.kickoffDate.default(null),
         partNumber: proposalFields.partNumber.default(""),
@@ -403,7 +407,7 @@ async function execute(
       data: {
         ...details,
         contractId: await resolveContract(tx, user, input.customer, { contract, contractId }),
-        materialDueDate: asDate(materialDueDate),
+        materialDueDate: materialDueDate ? asDate(materialDueDate) : null,
         kickoffDate: asDate(kickoffDate ?? dateOnly(new Date())),
         ...timeline({ pricingAsOf, submittedOn }),
         ownerId: user.role === "ANALYST" ? user.id : null,
@@ -479,7 +483,9 @@ async function execute(
           data: {
             ...details,
             contractId,
-            ...(materialDueDate ? { materialDueDate: asDate(materialDueDate) } : {}),
+            ...(materialDueDate === undefined
+              ? {}
+              : { materialDueDate: materialDueDate ? asDate(materialDueDate) : null }),
             ...(kickoffDate === undefined
               ? {}
               : { kickoffDate: kickoffDate ? asDate(kickoffDate) : null }),
@@ -496,7 +502,10 @@ async function execute(
     if (changed(input.number, proposal.number))
       lines.push(["edited", `B&P number changed from ${proposal.number} to ${input.number}`]);
     if (changed(materialDueDate, proposal.materialDueDate && dateOnly(proposal.materialDueDate)))
-      lines.push(["dueDate", `Due date changed to ${materialDueDate}`]);
+      lines.push([
+        "dueDate",
+        materialDueDate ? `Due date changed to ${materialDueDate}` : "Due date removed",
+      ]);
     if (changed(kickoffDate, proposal.kickoffDate && dateOnly(proposal.kickoffDate)))
       lines.push(["dates", kickoffDate ? `Kickoff changed to ${kickoffDate}` : "Kickoff removed"]);
     if (changed(input.partNumber, proposal.partNumber))
@@ -556,19 +565,69 @@ async function execute(
     return { ok: true, message: "Proposal deleted." };
   }
   if (action === "createBom") {
-    const input = z
-      .object({ proposalId: id, number: required(120), name: required(200), quantity: units })
+    const { lines, pulledFrom, ...input } = z
+      .object({
+        proposalId: id,
+        number: required(120),
+        name: required(200),
+        quantity: units,
+        // A BOM structure pulled from the ERP data mart: lines in order, each after its parent.
+        pulledFrom: text(60).optional(),
+        lines: z
+          .array(
+            z
+              .object({
+                ...itemFields,
+                parentIndex: z.number().int().min(0).nullable(),
+              })
+              .strict(),
+          )
+          .max(2000)
+          .default([]),
+      })
       .strict()
       .parse(payload);
     const proposal = await tx.proposal.findUnique({ where: { id: input.proposalId } });
     if (!proposal) throw new AppError("Proposal not found.", 404);
     if (user.role !== "MANAGER" && proposal.ownerId !== user.id)
       throw new AppError("Only the proposal owner or a manager can add a BOM.", 403);
+    if (lines.some((line, index) => line.parentIndex !== null && line.parentIndex >= index))
+      throw new AppError("Each BOM line must come after the line it belongs to.");
+    const hierarchyError = validateHierarchy(
+      lines.map((line, index) => ({
+        id: `line-${index}`,
+        parentId: line.parentIndex === null ? null : `line-${line.parentIndex}`,
+        sourceType: line.sourceType,
+        quantity: line.quantity,
+      })),
+    );
+    if (hierarchyError) throw new AppError(hierarchyError);
     const bom = await tx.bom.create({
       data: { ...input, assigneeId: proposal.ownerId, lastEditedById: user.id },
     });
+    const ids: string[] = [];
+    for (const [index, { parentIndex, ...line }] of lines.entries()) {
+      const item = await tx.bomItem.create({
+        data: {
+          ...line,
+          bomId: bom.id,
+          parentId: parentIndex === null ? null : ids[parentIndex]!,
+          position: index + 1,
+        },
+      });
+      ids.push(item.id);
+    }
     await refreshProposal(tx, user, proposal.id);
-    await audit(tx, user, "BOM_CREATED", "Bom", bom.id, undefined, input);
+    await audit(
+      tx,
+      user,
+      "BOM_CREATED",
+      "Bom",
+      bom.id,
+      undefined,
+      { ...input, ...(lines.length ? { lines: lines.length, pulledFrom } : {}) },
+      lines.length ? `Structure pulled from ${pulledFrom || "the ERP data mart"}.` : undefined,
+    );
     await notify(
       tx,
       [bom.assigneeId],
@@ -1511,7 +1570,7 @@ async function execute(
       throw new AppError("The quote and receipt dates can't be in the future.");
     if (issuedDate && supplierReceivedOn && issuedDate > supplierReceivedOn)
       throw new AppError("A quote can't arrive before the date on it.");
-    if (input.kind !== "HISTORICAL" && issuedDate && input.validThrough < issuedDate)
+    if (!undatedPrice(input.kind) && issuedDate && input.validThrough < issuedDate)
       throw new AppError("The quote can't expire before the date on it.");
     const supplier = await tx.supplier.findUnique({ where: { id: input.supplierId } });
     if (!supplier) throw new AppError("Supplier not found.", 404);
@@ -1578,7 +1637,8 @@ async function execute(
         bomItemId: id,
         quoteId: id,
         expectedVersion: version,
-        reason: required(2000).min(5, "Explain why this source is appropriate."),
+        // An optional note, e.g. "lowest of 3 quotes".
+        reason: text(2000).default(""),
         sourcingBasis: z
           .enum(Object.keys(SOURCING_BASES) as [SourcingBasis])
           .or(z.literal(""))
@@ -1592,11 +1652,6 @@ async function execute(
         exceptionsNote: text(2000).default(""),
       })
       .strict()
-      .refine(
-        (value) =>
-          !RESTRICTED.includes(value.sourcingBasis) || !isPlaceholder(value.justificationReference),
-        "A sole, single or directed source needs the reference to its written justification.",
-      )
       .parse(payload);
     const item = await tx.bomItem.findUnique({ where: { id: input.bomItemId } });
     if (!item || item.sourceType !== "BUY") throw new AppError("Select a purchased BOM line.");
@@ -1610,14 +1665,13 @@ async function execute(
     if (
       (input.sourcingBasis === "LTA" && quote.kind !== "LTA") ||
       (input.sourcingBasis === "HISTORICAL" && quote.kind !== "HISTORICAL") ||
+      (input.sourcingBasis === "ESTIMATE" && quote.kind !== "ESTIMATE") ||
       (input.analysisMethod === "LTA_PRICE" && quote.kind !== "LTA")
     )
-      throw new AppError(
-        "The sourcing basis and price analysis method must match the kind of price selected.",
-      );
+      throw new AppError("“How it was priced” must match the kind of price selected.");
     if (!compatibleQuote(dto, { ...item, qualityClauses: strings(item.qualityClauses) }))
       throw new AppError(
-        "The quote is expired or does not match this part revision and quality requirements. Record new supplier evidence or use a clearly identified historical record.",
+        "The quote is expired or doesn't match this part's revision and quality requirements. Record a new quote, or use PO history or an estimate.",
       );
     if (!quoteCost(dto, item.quantity.toString()))
       throw new AppError("No price range applies at this line’s actual quantity after MOQ.");
@@ -1679,8 +1733,10 @@ async function execute(
       ok: true,
       message:
         quote.kind === "HISTORICAL"
-          ? "Historical pricing selected with an explicit basis; it is not current supplier quote coverage."
-          : "Source selected. Any previous review must be repeated.",
+          ? "PO history price selected. It isn't counted as quote coverage."
+          : quote.kind === "ESTIMATE"
+            ? "Estimate selected. It isn't counted as quote coverage."
+            : "Source selected. Any previous review must be repeated.",
     };
   }
   if (action === "prepareRfq") {
@@ -2154,5 +2210,98 @@ export async function performAction(
 ): Promise<ActionResult> {
   if (!user.active || !["ANALYST", "MANAGER"].includes(user.role))
     throw new AppError("An active B&P account is required.", 403);
+  if (action === "usePoPrice") return applyPoPrice(user, payload);
   return serializable(async (tx) => execute(tx, await currentAccount(tx, user), action, payload));
+}
+
+/**
+ * Uses a past PO line as a BOM line's price: looks the PO up in the PO history source (outside
+ * the database transaction, since it may be a web request), records it as a PO history price
+ * and selects it. The PO's supplier is added if the team doesn't have it yet.
+ */
+async function applyPoPrice(user: User, payload: unknown): Promise<ActionResult> {
+  const input = z
+    .object({
+      bomItemId: id,
+      expectedVersion: version,
+      partNumber: required(120),
+      poNumber: required(120),
+      poLine: text(40).default(""),
+    })
+    .strict()
+    .parse(payload);
+  const history = await poHistory(new URLSearchParams({ part: input.partNumber }));
+  const po = history.prices.find(
+    (row) => row.poNumber === input.poNumber && row.poLine === input.poLine,
+  );
+  if (!po) throw new AppError(`That PO isn't in the ${history.source.label} for this part.`, 404);
+  return serializable(async (tx) => {
+    const account = await currentAccount(tx, user);
+    const item = await tx.bomItem.findUnique({ where: { id: input.bomItemId } });
+    if (!item || item.sourceType !== "BUY") throw new AppError("Select a purchased BOM line.");
+    if (item.partNumber.toUpperCase() !== input.partNumber.toUpperCase())
+      throw new AppError("That PO is for a different part.");
+    const reference = `PO ${po.poNumber}${po.poLine ? `-${po.poLine}` : ""}`;
+    const supplier =
+      (await tx.supplier.findFirst({
+        where: { name: { equals: po.supplier, mode: "insensitive" } },
+      })) ??
+      (await tx.supplier.create({
+        data: {
+          name: po.supplier,
+          email: "",
+          commodityCodes: item.commodityCode ? [item.commodityCode] : [],
+          eligibility: "ELIGIBLE",
+          evidenceNote: `Added from ${reference} in the ${history.source.label}.`,
+        },
+      }));
+    const clauses = strings(item.qualityClauses);
+    const existing = (
+      await tx.quote.findMany({
+        where: {
+          kind: "HISTORICAL",
+          quoteNumber: reference,
+          partNumber: item.partNumber,
+          revision: item.revision,
+          supplierId: supplier.id,
+        },
+      })
+    ).find((quote) => strings(quote.qualityClauses).join("|") === clauses.join("|"));
+    const quoteId =
+      existing?.id ??
+      String(
+        (
+          await execute(tx, account, "recordQuote", {
+            supplierId: supplier.id,
+            partNumber: item.partNumber,
+            revision: item.revision,
+            qualityClauses: clauses,
+            quoteNumber: reference,
+            validThrough: po.poDate,
+            currency: po.currency,
+            leadTimeDays: 0,
+            kind: "HISTORICAL",
+            moq: "1",
+            tiers: [{ min: "1", max: null, unitPrice: po.unitPrice }],
+            nre: "0",
+            tooling: "0",
+            packaging: "0",
+            freight: "0",
+            otherCharges: "0",
+            evidenceReference:
+              po.quoteFileUrl ??
+              `${reference} in the ${history.source.label}${po.quoteReference ? ` · ${po.quoteReference}` : ""}`,
+          })
+        ).data?.quoteId,
+      );
+    const result = await execute(tx, account, "selectSource", {
+      bomItemId: item.id,
+      quoteId,
+      expectedVersion: input.expectedVersion,
+      reason: `${reference}, ${po.quantity} units at ${po.unitPrice} ${po.currency} on ${po.poDate}.`,
+      sourcingBasis: "HISTORICAL",
+      exceptionsNote: item.exceptionsNote ?? "",
+    });
+    return { ...result, message: `${reference} price used for ${item.partNumber}.` };
+  });
 }

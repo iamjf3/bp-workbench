@@ -27,7 +27,21 @@ The proposal tracker is part of the workbench, and both use one record per propo
   Dashboard is gone. Proposals list soonest due first.
 - Clicking a BOM line shows that line's quality requirements (and the lines under it).
 - A shorter menu: Work (Overview, Proposals & BOMs, Proposal Tracker, Action Item Board,
-  Analytics), Sourcing (RFQs, Pricing, Suppliers) and Manage.
+  Analytics), Sourcing (RFQs, Quotes & Agreements, Suppliers) and Manage.
+- Quotes & Agreements: a Quotes tab (supplier quotes, agreement prices, PO history and estimates)
+  and Price Agreements. Agreement Prices lists the same agreements Price Agreements counts, and
+  marks parts with no price yet. Inside a proposal the tab is called Quotes.
+- Estimates: a price worked out from a similar part, with what it's based on. The Planning BOM
+  breakdown splits material into quoted, historical (PO history) and estimates.
+- The BOM download has two tabs: BOM Hierarchy and Planning BOM.
+- Data sources for the parts list, BOM structures and PO history (with the quote on each PO),
+  set per deployment: demo data, off, or a read-only endpoint over a data mart
+  (docs/DATA_SOURCES.md). Part numbers are searched as you type; adding a BOM can pull its
+  structure; Compare sources lists past POs with "Use this price".
+- Shorter forms: a proposal asks for the kickoff date, an optional material quote due date,
+  part number and notes. Bid type, solicitation, pricing date and submission fields are gone, and
+  packaging starts on. Compare sources asks how the line was priced and an optional note.
+- The audit asks only what the B&P team answers: how each line was priced and what supports it.
 - Demo data is varied and can be refreshed without touching other records or audit history.
 - Download BOM: an Excel file with a BOM tab in the standard costed-BOM column order (pack
   columns hidden) and a Planning BOM tab with a cost line and tariff line per top-level

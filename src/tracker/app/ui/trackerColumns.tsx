@@ -9,7 +9,7 @@ import { IconArrowLeft, IconArrowRight, IconCheck, IconChevronDown, IconColumns,
 import { Button, CommitInput, IconButton, Popover, Portal, cx, usePopover } from './primitives';
 
 /**
- * Column editing shared by every tracker (each proposal type and the Price agreements page): the heading row
+ * Column editing shared by every tracker (each proposal type and the Price Agreements page): the heading row
  * with its menu, drag to reorder and resizing, the Columns menu, and the list in Configuration.
  * Names, order and visibility are shared with everyone; widths stay in this browser.
  */

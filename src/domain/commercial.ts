@@ -184,13 +184,17 @@ export function requirementKey(
     [...new Set(item.qualityClauses.map((clause) => clause.trim()).filter(Boolean))].sort(),
   ]);
 }
+/** PO history and estimates have no expiry date: they describe a price, not an offer. */
+export function undatedPrice(kind: Quote["kind"]): boolean {
+  return kind === "HISTORICAL" || kind === "ESTIMATE";
+}
 export function compatibleQuote(
   quote: Quote,
   item: Pick<BomItem, "partNumber" | "revision" | "qualityClauses">,
   asOf = new Date(),
 ): boolean {
   if (requirementKey(quote) !== requirementKey(item)) return false;
-  if (quote.kind === "HISTORICAL") return true;
+  if (undatedPrice(quote.kind)) return true;
   const dateOnly = quote.validThrough.slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOnly)) return false;
   const expiry = Date.parse(`${dateOnly}T23:59:59.999Z`);
@@ -205,7 +209,7 @@ export function recommendQuote(
 ): Quote | null {
   const candidates = quotes.filter(
     (quote) =>
-      quote.kind !== "HISTORICAL" &&
+      !undatedPrice(quote.kind) &&
       compatibleQuote(quote, item, asOf) &&
       (!suppliers ||
         suppliers.some(
@@ -250,7 +254,7 @@ export function deriveBomMetrics(
     if (!cost) continue;
     sourced++;
     if (quote.kind === "HISTORICAL") historical++;
-    else current++;
+    else if (quote.kind !== "ESTIMATE") current++;
     total += decimal(cost.total)!;
     currencies.add(cost.currency);
   }

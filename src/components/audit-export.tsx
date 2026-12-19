@@ -16,6 +16,7 @@ import {
   READINESS_TEXT,
   SEVERITY_PLURAL,
   SEVERITY_TEXT,
+  pricingDate,
   readiness,
   runAuditChecks,
   type Finding,
@@ -200,11 +201,7 @@ export function AuditExportPanel({
                 <Badge tone="neutral">
                   {state.info} {SEVERITY_PLURAL.info}
                 </Badge>
-                <Badge tone={proposal.pricingAsOf ? "neutral" : "amber"}>
-                  {proposal.pricingAsOf
-                    ? `Pricing as of ${proposal.pricingAsOf}`
-                    : "No pricing date: checked against today"}
-                </Badge>
+                <Badge tone="neutral">Validity checked for {pricingDate(snapshot)}</Badge>
               </span>
             </div>
           ) : busy === "check" ? (
@@ -212,8 +209,8 @@ export function AuditExportPanel({
           ) : null}
         </div>
         <div className="panel-note">
-          Blockers stop the submission; questions are what an evaluator may ask. A passed check
-          means the record is there, not that the reasoning is adequate.
+          Blockers identify unmet bid requirements. Questions and notes are advisory. Select a
+          linked finding to review it in the workspace.
         </div>
       </section>
 
@@ -409,8 +406,9 @@ export function AuditExportPanel({
           </ol>
         </div>
         <div className="panel-note">
-          Original documents aren&apos;t stored here; each gets a placeholder naming where it&apos;s
-          kept.
+          The package shows how each line was priced, including any note. Supplier quotes and
+          agreement prices have placeholders for the originals. PO history lists the PO number, and
+          estimates show what they’re based on.
         </div>
       </section>
     </div>

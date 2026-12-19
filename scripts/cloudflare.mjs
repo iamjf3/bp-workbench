@@ -23,6 +23,9 @@
  *   SESSION_TTL_HOURS          optional; default 8
  *   IDENTITY_MODE              optional; "choose" (default) or "header" (single sign-on)
  *   IDENTITY_HEADER            with "header": the header carrying the signed-in email
+ *   PARTS_SOURCE, BOM_SOURCE, PO_HISTORY_SOURCE   optional: demo (default), off or an HTTPS URL
+ *   PARTS_SOURCE_LABEL, BOM_SOURCE_LABEL, PO_HISTORY_SOURCE_LABEL   optional display names
+ *   Set bearer tokens separately with wrangler secret put (see docs/DATA_SOURCES.md).
  *   PREVIEW_DATABASE_URL       preview only: the local PostgreSQL database the Worker uses
  */
 import { spawnSync } from "node:child_process";
@@ -84,7 +87,17 @@ function writeConfig({ appUrl, hyperdriveId }) {
   if (!/^[0-9a-f]{32}$/.test(hyperdriveId))
     fail("CLOUDFLARE_HYPERDRIVE_ID should be the 32-character id Cloudflare shows.");
   const vars = { APP_URL: appUrl };
-  for (const name of ["SESSION_TTL_HOURS", "IDENTITY_MODE", "IDENTITY_HEADER"])
+  for (const name of [
+    "SESSION_TTL_HOURS",
+    "IDENTITY_MODE",
+    "IDENTITY_HEADER",
+    "PARTS_SOURCE",
+    "BOM_SOURCE",
+    "PO_HISTORY_SOURCE",
+    "PARTS_SOURCE_LABEL",
+    "BOM_SOURCE_LABEL",
+    "PO_HISTORY_SOURCE_LABEL",
+  ])
     if (process.env[name]) vars[name] = process.env[name];
   const config = {
     $schema: "node_modules/wrangler/config-schema.json",

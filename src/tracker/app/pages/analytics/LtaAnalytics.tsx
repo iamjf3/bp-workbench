@@ -14,7 +14,7 @@ import { DataTable, KpiTile, NoData, Panel, SectionTitle, periodLabel } from './
 const SIGNED_COLOR = '#1F3F66';
 const PACE_COLOR = '#8A929D';
 
-/** The Price agreements page, showing LTAs only. */
+/** The Price Agreements page, showing LTAs only. */
 function openLtas(query: Record<string, string> = {}) {
   navigate('ltas', { kind: 'lta', ...query });
 }
@@ -118,7 +118,7 @@ function ExpirationWatch({ rows, windowDays }: { rows: Agreement[]; windowDays: 
       ) : (
         <NoData>Nothing has expired or ends within {windowDays} days.</NoData>
       )}
-      {rows.length > shown.length && <p className="muted small lta-panel-sub">{rows.length - shown.length} more on the Price agreements page.</p>}
+      {rows.length > shown.length && <p className="muted small lta-panel-sub">{rows.length - shown.length} more on the Price Agreements page.</p>}
     </Panel>
   );
 }
