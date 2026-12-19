@@ -488,15 +488,24 @@ async function build({
       type: string;
       extra?: Record<string, unknown>;
     },
-  ) =>
-    idOf(
+  ) => {
+    // A demo contract someone used for their own proposal is kept on cleanup, so reuse it.
+    const kept = await db.contract.findUnique({
+      where: { number: `${number}-K` },
+      select: { id: true, customer: true },
+    });
+    if (kept && kept.customer !== details.customer)
+      throw new Error(`Contract ${number}-K is on record for another customer.`);
+    return idOf(
       owner ?? manager,
       "createProposal",
       {
         number,
         name: details.name,
         customer: details.customer,
-        contract: { number: `${number}-K`, name: details.contract },
+        ...(kept
+          ? { contractId: kept.id }
+          : { contract: { number: `${number}-K`, name: details.contract } }),
         materialDueDate: details.due === null ? null : day(details.due),
         kickoffDate: day(details.kickoff),
         category: category(details.type),
@@ -505,6 +514,7 @@ async function build({
       },
       "proposalId",
     );
+  };
   const bom = async (user: User, proposalId: string, number: string, name: string, qty: string) =>
     idOf(user, "createBom", { proposalId, number, name, quantity: qty }, "bomId");
   const line = async (
