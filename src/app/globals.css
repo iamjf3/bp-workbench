@@ -3732,10 +3732,6 @@ input[type="number"]::-webkit-outer-spin-button {
 .topbar .topbar-date + .topbar-actions {
   margin-left: var(--sp-4);
 }
-.brand-amp {
-  color: #ff5a70;
-  font-weight: 700;
-}
 @media (max-width: 860px) {
   .topbar-date {
     display: none;

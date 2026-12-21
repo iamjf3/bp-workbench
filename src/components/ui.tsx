@@ -38,7 +38,7 @@ export function BrandLockup({ size = 36 }: { size?: number }) {
       <BrandMark size={size} />
       <span className="brand-words">
         <span className="brand-text">
-          B<span className="brand-amp">&amp;</span>P <strong>Workbench</strong>
+          B&amp;P <strong>Workbench</strong>
         </span>
         <span className="brand-sub">JF Concept</span>
       </span>
