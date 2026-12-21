@@ -1,3 +1,4 @@
+import { isQuoted } from "./procurement";
 import type { BomItem, CommodityGroup, Quote, Socioeconomic, Supplier } from "../shared/contracts";
 
 /**
@@ -206,7 +207,7 @@ export function buildSmallBusinessPlan(input: {
   const notCounted: SmallBusinessPlan["notCounted"] = { make: 0, unpriced: [], otherCurrency: [] };
 
   for (const item of input.items) {
-    if (item.sourceType === "MAKE") {
+    if (!isQuoted(item)) {
       notCounted.make++;
       continue;
     }

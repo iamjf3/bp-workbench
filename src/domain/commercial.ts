@@ -1,4 +1,5 @@
 import type { BomItem, Quote, Supplier } from "../shared/contracts";
+import { isQuoted } from "./procurement";
 
 /** Six-place fixed point. No binary floating-point arithmetic enters authoritative costs. */
 const SCALE = 1_000_000n;
@@ -193,7 +194,9 @@ export function compatibleQuote(
   item: Pick<BomItem, "partNumber" | "revision" | "qualityClauses">,
   asOf = new Date(),
 ): boolean {
-  if (requirementKey(quote) !== requirementKey(item)) return false;
+  // An agreement's quality requirements are in the agreement, not repeated on its price.
+  const asked = quote.kind === "LTA" ? { ...item, qualityClauses: quote.qualityClauses } : item;
+  if (requirementKey(quote) !== requirementKey(asked)) return false;
   if (undatedPrice(quote.kind)) return true;
   const dateOnly = quote.validThrough.slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOnly)) return false;
@@ -233,7 +236,7 @@ export function deriveBomMetrics(
   suppliers?: Supplier[],
   asOf = new Date(),
 ) {
-  const buy = items.filter((item) => item.sourceType === "BUY");
+  const buy = items.filter(isQuoted);
   let sourced = 0,
     current = 0,
     historical = 0;

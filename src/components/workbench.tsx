@@ -1,5 +1,6 @@
 "use client";
 
+import { initials } from "@/shared/initials";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -17,6 +18,7 @@ import {
 import { WorkspaceDialogs, type DialogState } from "./workspace-dialogs";
 import { PeoplePage } from "./people";
 import { DataSourcesPage } from "./data-sources";
+import { SourcingRulesPage } from "./sourcing-rules";
 import { SlideGroup } from "./motion";
 import { go, NAVIGATION, useLocation, type NavItem, type View } from "./navigation";
 import { BrandLockup, BrandMark, Icon } from "./ui";
@@ -31,7 +33,28 @@ export type PageProps = {
   openProposal: (id: string, bomId?: string) => void;
   /** Opens the proposal's card in the tracker. */
   openCard: (id: string) => void;
+  /** Opens an action item on the board. */
+  openTask: (id: string) => void;
 };
+
+/** Today, such as "Monday, December 21, 2026". Follows midnight on a page left open. */
+function Today() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <time className="topbar-date" dateTime={now.toLocaleDateString("en-CA")}>
+      {now.toLocaleDateString("en-US", {
+        weekday: "long",
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+      })}
+    </time>
+  );
+}
 
 /** The page list, with a marker that slides to the current page. */
 function Navigation({
@@ -57,10 +80,11 @@ function Navigation({
     if (nav.current) observer.observe(nav.current);
     return () => observer.disconnect();
   }, [view, manager]);
-  const item = ({ id, label, icon }: NavItem) => (
+  const item = ({ id, label, icon }: NavItem, section: string) => (
     <button
       key={id}
       type="button"
+      data-section={section}
       className={`nav-item${view === id ? " active" : ""}`}
       aria-current={view === id ? "page" : undefined}
       onClick={() => {
@@ -76,6 +100,9 @@ function Navigation({
     <nav ref={nav} aria-label="Workspace">
       <span
         className={`nav-indicator${animate ? "" : " no-anim"}`}
+        data-section={
+          NAVIGATION.find((section) => section.items.some((entry) => entry.id === view))?.title
+        }
         aria-hidden="true"
         style={
           marker
@@ -84,10 +111,12 @@ function Navigation({
         }
       />
       {NAVIGATION.map((section) => [
-        <div className="sidebar-caption" key={section.title}>
+        <div className="sidebar-caption" data-section={section.title} key={section.title}>
           {section.title}
         </div>,
-        ...section.items.filter((entry) => manager || !entry.managerOnly).map(item),
+        ...section.items
+          .filter((entry) => manager || !entry.managerOnly)
+          .map((entry) => item(entry, section.title)),
       ])}
     </nav>
   );
@@ -126,7 +155,7 @@ export function Workbench() {
   const [data, setData] = useState<Workspace | null>(null);
   const [loadError, setLoadError] = useState("");
   const { view, menuItem, proposalId, bomId, trackerPage } = useLocation();
-  const [card, setCard] = useState<{ id: string } | null>(null);
+  const [card, setCard] = useState<{ id: string; task?: boolean } | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   // An open form keeps the data it opened with. Saving it after someone else changed the record is
   // then refused with a conflict, instead of quietly overwriting their change.
@@ -268,6 +297,10 @@ export function Workbench() {
     setCard({ id });
     go("tracker");
   }
+  function openTask(id: string) {
+    setCard({ id, task: true });
+    go("board");
+  }
   async function logout() {
     try {
       const response = await fetch("/api/auth/logout", {
@@ -285,7 +318,7 @@ export function Workbench() {
     return (
       <main className="loading-page">
         <BrandMark />
-        <h1>Proposal Workbench</h1>
+        <h1>B&amp;P Workbench</h1>
         {loadError ? (
           <>
             <div className="notice error" role="alert">
@@ -300,7 +333,7 @@ export function Workbench() {
         )}
       </main>
     );
-  const props: PageProps = { data, act, open: openDialog, openProposal, openCard };
+  const props: PageProps = { data, act, open: openDialog, openProposal, openCard, openTask };
   const proposal = data.proposals.find((row) => row.id === proposalId);
   const bom = data.boms.find((row) => row.id === bomId);
   const unread = data.notifications.filter((row) => !row.read).length;
@@ -342,6 +375,7 @@ export function Workbench() {
         >
           <BrandLockup />
         </Link>
+        <Today />
         <div className="topbar-actions">
           <button
             className="button secondary compact"
@@ -362,12 +396,8 @@ export function Workbench() {
             {unread ? <span className="notification-dot" /> : null}
           </button>
           <div className="user-summary">
-            <span className="avatar">
-              {data.user.name
-                .split(" ")
-                .map((part) => part[0])
-                .slice(0, 2)
-                .join("")}
+            <span className="avatar" style={{ background: data.colors[data.user.id] }}>
+              {initials(data.user.name)}
             </span>
             <span>
               <strong>{data.user.name}</strong>
@@ -397,7 +427,7 @@ export function Workbench() {
             <span>
               Shared team workspace
               <br />
-              <small>No external sending enabled</small>
+              <small>You send RFQs from Outlook</small>
             </span>
           </div>
         </div>
@@ -463,6 +493,7 @@ export function Workbench() {
           {view === "inbox" ? <InboxPage {...props} /> : null}
           {view === "people" && manager ? <PeoplePage {...props} /> : null}
           {view === "data" ? <DataSourcesPage /> : null}
+          {view === "sourcing" ? <SourcingRulesPage {...props} /> : null}
         </main>
       )}
       {dialog ? (

@@ -94,9 +94,11 @@ function writeConfig({ appUrl, hyperdriveId }) {
     "PARTS_SOURCE",
     "BOM_SOURCE",
     "PO_HISTORY_SOURCE",
+    "SUPPLIERS_SOURCE",
     "PARTS_SOURCE_LABEL",
     "BOM_SOURCE_LABEL",
     "PO_HISTORY_SOURCE_LABEL",
+    "SUPPLIERS_SOURCE_LABEL",
   ])
     if (process.env[name]) vars[name] = process.env[name];
   const config = {

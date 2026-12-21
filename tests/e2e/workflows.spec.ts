@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createPrisma } from "../../src/server/db";
 import { expect, test, type Page } from "@playwright/test";
 import { requireTestDatabaseUrl } from "../../test-database.config";
@@ -9,7 +10,7 @@ const analystEmail = `${tag.toLowerCase()}-analyst@example.invalid`;
 const managerEmail = `${tag.toLowerCase()}-manager@example.invalid`;
 const proposalNumber = `${tag}-P1`;
 const proposalName = `${tag} control unit proposal`;
-const bomNumber = `${tag}-B1`;
+const bomName = "Base, 10 units";
 const buyPart = `${tag}-COMPONENT`;
 const makePart = `${tag}-ASSEMBLY`;
 const supplierName = `${tag} synthetic source`;
@@ -95,7 +96,7 @@ function sectionTab(page: Page, section: string, name: string) {
 async function openWork(page: Page) {
   await navigate(page, "Proposals & BOMs");
   await page.getByRole("button", { name: "All proposals", exact: true }).click();
-  await page.getByRole("row", { name: `Open ${bomNumber}`, exact: true }).click();
+  await page.getByRole("row", { name: `Open ${proposalNumber}, ${bomName}`, exact: true }).click();
 }
 
 test("real users can intake, structure, source, export and independently complete a BOM", async ({
@@ -126,30 +127,27 @@ test("real users can intake, structure, source, export and independently complet
   await page.getByRole("button", { name: new RegExp(proposalName) }).click();
   await page.getByRole("button", { name: "Add BOM", exact: true }).click();
   dialog = page.getByRole("dialog");
-  await dialog.getByLabel("BOM number", { exact: true }).fill(bomNumber);
+  // The BOM takes the proposal's number; only its configuration name is typed.
+  await expect(dialog).toContainText(`BOM number ${proposalNumber}`);
   await dialog.getByLabel("Top-level quantity", { exact: true }).fill("10");
-  await dialog
-    .getByLabel("Configuration name", { exact: true })
-    .fill("Production configuration — 10 units");
+  await dialog.getByLabel("Configuration", { exact: true }).fill(bomName);
   await dialog.getByRole("button", { name: "Add BOM", exact: true }).click();
   await saved(page);
-  await page.getByRole("button", { name: "Add line item", exact: true }).click();
+  await page.getByRole("button", { name: "Add a line", exact: true }).click();
   dialog = page.getByRole("dialog");
   await dialog.getByLabel("Part number", { exact: true }).fill(makePart);
   await dialog.getByLabel("Description", { exact: true }).fill("Synthetic internal assembly");
-  await dialog.getByLabel("Sourcing type", { exact: true }).selectOption("MAKE");
-  await dialog.getByRole("button", { name: "Add line item", exact: true }).click();
+  await dialog.getByLabel("Make or buy", { exact: true }).selectOption("MAKE");
+  await dialog.getByRole("button", { name: "Add line", exact: true }).click();
   await saved(page);
-  await page.getByRole("button", { name: "Add component", exact: true }).click();
+  await page.getByRole("button", { name: "Add a part", exact: true }).click();
   dialog = page.getByRole("dialog");
   await dialog.getByLabel("Part number", { exact: true }).fill(buyPart);
   await dialog.getByLabel("Description", { exact: true }).fill("Synthetic purchased component");
-  await dialog.getByLabel("Total required units", { exact: true }).fill("10");
-  await dialog.getByLabel("Commodity code", { exact: false }).fill("TEST");
-  await dialog
-    .getByLabel("Applicable quality clauses", { exact: false })
-    .fill("QC-TEST — inspection report");
-  await dialog.getByRole("button", { name: "Add line item", exact: true }).click();
+  await dialog.getByLabel("Total quantity", { exact: true }).fill("10");
+  await dialog.getByLabel("Commodity code", { exact: false }).fill(tag);
+  await dialog.getByLabel("Quality clauses", { exact: false }).fill("QC-TEST — inspection report");
+  await dialog.getByRole("button", { name: "Add line", exact: true }).click();
   await saved(page);
   await expect(page.getByRole("row").filter({ hasText: buyPart })).toContainText("Level 1");
   await page.getByRole("button", { name: `Collapse ${makePart}`, exact: true }).click();
@@ -169,33 +167,40 @@ test("real users can intake, structure, source, export and independently complet
   dialog = page.getByRole("dialog");
   await dialog.getByLabel("Supplier name", { exact: true }).fill(supplierName);
   await dialog
-    .getByLabel("Contact email", { exact: true })
+    .getByLabel("Email", { exact: true })
     .fill(`${tag.toLowerCase()}-source@example.invalid`);
-  await dialog.getByLabel("Commodity codes", { exact: false }).fill("TEST");
-  await dialog
-    .getByLabel("Verification evidence / reference", { exact: true })
-    .fill("Synthetic source checks only — no real supplier data.");
+  await dialog.getByLabel("Commodity codes they serve", { exact: true }).fill(tag);
   await dialog.getByRole("button", { name: "Add supplier", exact: true }).click();
   await saved(page);
   await expect(page.getByRole("row").filter({ hasText: supplierName })).toContainText(
-    "Not Verified",
+    "Not checked",
   );
 
   const managerContext = await browser.newContext();
   const managerPage = await managerContext.newPage();
   await signIn(managerPage, managerEmail);
   await navigate(managerPage, "Suppliers");
-  await managerPage
-    .getByRole("row")
-    .filter({ hasText: supplierName })
-    .getByRole("button", { name: "Manage supplier" })
-    .click();
+  await managerPage.getByRole("row", { name: `Open ${supplierName}`, exact: true }).click();
   let managerDialog = managerPage.getByRole("dialog");
-  await managerDialog.getByLabel("Local RFQ eligibility").selectOption("ELIGIBLE");
-  await managerDialog.getByLabel("Supplier strategy").selectOption("GROW");
-  await managerDialog.getByRole("button", { name: "Save supplier assessment" }).click();
+  await managerDialog.getByRole("button", { name: "Size & status", exact: true }).click();
+  await managerDialog.getByLabel("RFQs", { exact: true }).selectOption("ELIGIBLE");
+  await managerDialog.getByLabel("Strategy", { exact: true }).selectOption("GROW");
+  await managerDialog
+    .getByLabel("What was checked", { exact: true })
+    .fill("Synthetic source checks only.");
+  await managerDialog.getByRole("button", { name: "Save", exact: true }).click();
   await saved(managerPage);
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  // An analyst can change who gets the email, but not whether the supplier may quote.
+  await page.getByRole("row", { name: `Open ${supplierName}`, exact: true }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Add a CC", exact: true }).click();
+  await dialog.getByLabel("CC 1", { exact: true }).fill(`${tag.toLowerCase()}-cc@example.invalid`);
+  await dialog.getByRole("button", { name: "Size & status", exact: true }).click();
+  await expect(dialog.getByRole("combobox")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Contacts", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await saved(page);
   await openWork(page);
   await page
     .getByRole("row")
@@ -207,20 +212,20 @@ test("real users can intake, structure, source, export and independently complet
     "aria-pressed",
     "true",
   );
-  await dialog.getByLabel(`Quantities for ${bomNumber} ${buyPart}`, { exact: true }).fill("10, 25");
-  await dialog.getByRole("button", { name: "Prepare RFQ · 1 lines", exact: true }).click();
+  await dialog
+    .getByLabel(`Quantities for ${proposalNumber} ${buyPart}`, { exact: true })
+    .fill("10, 25");
+  const drafted = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Open 1 email in Outlook", exact: true }).click();
+  const draft = await drafted;
+  expect(draft.suggestedFilename()).toMatch(/\.eml$/);
+  const email = await readFile((await draft.path())!, "utf8");
+  expect(email).toContain("X-Unsent: 1");
+  expect(email).toContain(`To: ${tag.toLowerCase()}-source@example.invalid`);
+  expect(email).toContain(`Cc: ${tag.toLowerCase()}-cc@example.invalid`);
+  expect(email).toContain("_RFQ.xlsx");
+  await page.getByRole("dialog").getByRole("button", { name: "Done", exact: true }).click();
   await saved(page);
-  await navigate(page, "RFQs");
-  await page.getByRole("button", { name: /Prepared packages/ }).click();
-  await page.getByRole("button", { name: "Prepare supplier CSV files", exact: true }).click();
-  const downloadButton = page.getByRole("button", {
-    name: `Download for ${supplierName}`,
-    exact: true,
-  });
-  await expect(downloadButton).toBeVisible();
-  const downloaded = page.waitForEvent("download");
-  await downloadButton.click();
-  expect((await downloaded).suggestedFilename()).toMatch(/\.csv$/);
   await openWork(page);
   await page
     .getByRole("row")
@@ -238,7 +243,6 @@ test("real users can intake, structure, source, export and independently complet
   await dialog
     .getByLabel("Where the quote is saved", { exact: true })
     .fill("Synthetic test reference, no attachment or external delivery.");
-  await expect(dialog.getByRole("button", { name: "Attach file" })).toBeDisabled();
   await dialog.getByRole("button", { name: "Record quote", exact: true }).click();
   await saved(page);
   await page
@@ -252,7 +256,9 @@ test("real users can intake, structure, source, export and independently complet
   await dialog
     .getByLabel("Note", { exact: true })
     .fill("Lowest compatible total cost; requirements checked.");
-  await dialog.getByRole("button", { name: "Select this source", exact: true }).click();
+  await dialog
+    .getByRole("button", { name: `Select ${supplierName}, ${tag}-Q1`, exact: true })
+    .click();
   await saved(page);
   await expect(page.getByRole("row").filter({ hasText: buyPart })).toContainText("$107.50");
   await page.getByRole("button", { name: "Request review", exact: true }).click();
@@ -269,7 +275,7 @@ test("real users can intake, structure, source, export and independently complet
   await saved(managerPage);
   await managerPage.getByRole("button", { name: "Complete BOM", exact: true }).click();
   await expect(managerPage.getByRole("status")).toContainText("BOM completed");
-  expect((await db.bom.findUniqueOrThrow({ where: { number: bomNumber } })).status).toBe(
+  expect((await db.bom.findFirstOrThrow({ where: { number: proposalNumber } })).status).toBe(
     "COMPLETE",
   );
   await navigate(managerPage, "Overview");
@@ -282,14 +288,32 @@ test("real users can intake, structure, source, export and independently complet
   await page.reload();
   await expect(page.getByRole("heading", { name: proposalName, exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /in the tracker\. / })).toBeVisible();
+  // The finished BOM can be copied as a revision, and stays as it was.
   await openWork(page);
+  await page.getByRole("button", { name: "Copy as revision", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByLabel("Name of the copy", { exact: true })
+    .fill("Base, revision 2");
+  await page.getByRole("dialog").getByRole("button", { name: "Copy BOM", exact: true }).click();
+  await saved(page);
+  await expect
+    .poll(async () =>
+      (
+        await db.bom.findMany({ where: { number: proposalNumber }, orderBy: { createdAt: "asc" } })
+      ).map((row) => [row.name, row.status]),
+    )
+    .toEqual([
+      [bomName, "COMPLETE"],
+      ["Base, revision 2", "SOURCING"],
+    ]);
   await navigate(page, "Proposals & BOMs");
   await expect(page.getByRole("button", { name: "My BOMs", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
   await expect(page.getByRole("heading", { name: proposalName, exact: true })).toHaveCount(0);
-  await expect(page.getByRole("row", { name: `Open ${bomNumber}` })).toBeVisible();
+  await expect(page.getByRole("row", { name: `Open ${proposalNumber}, ${bomName}` })).toBeVisible();
   expect(browserErrors).toEqual([]);
   await managerContext.close();
 });
@@ -522,10 +546,10 @@ test("the manager menu groups pricing and supplier pages under their active item
     "Proposals & BOMs",
     "Proposal Tracker",
     "Action Item Board",
-    "Analytics",
     "RFQs",
     "Quotes & Agreements",
     "Suppliers",
+    "Analytics",
     "People & Roles",
     "Configuration",
   ]);
@@ -544,15 +568,59 @@ test("the manager menu groups pricing and supplier pages under their active item
       await expect(sectionTab(page, section, title)).toHaveAttribute("aria-current", "page");
     };
     await expectActive(primary, first);
-    if (section === "Quotes & Agreements") {
-      // The agreement prices list the same agreements as the Price Agreements tab.
-      await page.getByRole("button", { name: "Agreement Prices", exact: true }).click();
-      await expect(page.getByText(/agreements? in effect/).first()).toBeVisible();
-    }
     await sectionTab(page, section, secondary).click();
     await expectActive(secondary, second);
     await sectionTab(page, section, primary).click();
     await expectActive(primary, first);
+  }
+});
+
+test("an assigned action item opens from the inbox", async ({ page }) => {
+  const id = `task-${tag.toLowerCase()}`;
+  const title = `${tag} call the supplier`;
+  const [analyst] = users;
+  try {
+    await signIn(page, managerEmail);
+    // Saved the way the board saves it, so the notification is the real one.
+    const reply = await page.request.post("/api/tracker", {
+      headers: { Origin: new URL(page.url()).origin },
+      data: {
+        ops: [
+          {
+            c: "tasks",
+            id,
+            create: {
+              id,
+              title,
+              details: "Synthetic details",
+              assigneeId: analyst,
+              collaboratorIds: [],
+              order: 1,
+              status: "active",
+              startDate: null,
+              dueDate: null,
+              completedDate: null,
+              completedBy: null,
+              tagIds: [],
+              checklist: [],
+              notes: [],
+              activity: [],
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            },
+          },
+        ],
+      },
+    });
+    expect(reply.ok(), await reply.text()).toBe(true);
+    await signIn(page, analystEmail);
+    await navigate(page, "Inbox");
+    await page.getByText(`${title} was assigned to you`).first().click();
+    await page.getByRole("button", { name: "Open the action item", exact: true }).click();
+    await expect(page).toHaveURL(/#\/board$/);
+    await expect(page.getByLabel("Details")).toHaveValue("Synthetic details");
+  } finally {
+    await db.trackerRecord.deleteMany({ where: { id } });
   }
 });
 
@@ -588,6 +656,7 @@ test("every tracker page opens without errors or sideways scrolling", async ({ p
       ["Suppliers", "Alternate Sources", true],
       ["Analytics", "Analytics"],
       ["Configuration", "Configuration"],
+      ["Configuration", "RFQs & Sourcing", true],
       ["Configuration", "Data Sources", true],
       // The About link is on the tracker's pages, so go back to one first.
       ["Configuration", "Configuration", true],

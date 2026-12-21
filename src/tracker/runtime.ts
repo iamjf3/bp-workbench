@@ -58,6 +58,14 @@ export function watchTracker(): () => void {
 /** Something was saved elsewhere in the workbench. */
 export const refreshTracker = () => void repository?.refresh();
 
+/** Opens an action item on the board, such as from an inbox message. */
+export async function showTask(id: string) {
+  const known = () => store.data.tasks.some((task) => task.id === id);
+  if (!known()) await repository?.refresh();
+  if (known()) openProposal(id);
+  else toast("That action item was deleted.");
+}
+
 export async function showProposal(id: string) {
   let card = store.get(id);
   // The tracker may have loaded before this proposal was made: catch up, then open it.

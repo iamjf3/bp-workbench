@@ -1,5 +1,6 @@
 "use client";
 
+import { initials } from "@/shared/initials";
 import { SlideGroup } from "./motion";
 import { useState, type ReactNode } from "react";
 import type { Bom, BomItem, Proposal, Rfq } from "@/shared/contracts";
@@ -16,11 +17,18 @@ import {
   money,
 } from "./ui";
 import { undatedPrice } from "@/domain/commercial";
+import { isQuoted, makeBuyChecks } from "@/domain/procurement";
+import { longLeadRule } from "@/shared/sourcingRules";
+import { quoteLabel, SavedAt } from "./dialog-parts";
+import { useDataSources, useLastPos } from "./data-sources";
+import { draftRfqEmails, openInOutlook } from "./rfq-emails";
+import { QuoteStatus, sizeLabel } from "./supplier-dialog";
 import { SmallBusinessPlanPanel } from "./small-business-plan";
 import { AuditExportPanel, useAuditFix } from "./audit-export";
 import { PackagingPanel, PackagingSwitch } from "./packaging";
 import { bomWorkbook } from "@/domain/bomExport";
 import { XLSX_TYPE } from "@/domain/xlsx";
+import { go } from "./navigation";
 
 const fileSafe = (value: string) =>
   value.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-|-$/g, "") || "bom";
@@ -37,6 +45,32 @@ export function PageHeading({ title, actions }: { title: string; actions?: React
 /** Soonest first; proposals without a due date come last. */
 const byDueDate = (a: Proposal, b: Proposal) =>
   (a.materialDueDate ?? "9999").localeCompare(b.materialDueDate ?? "9999");
+
+/** When a proposal's quotes are due, in the words and color used on the list. */
+export function dueGroup(proposal: Pick<Proposal, "status" | "materialDueDate">, today: string) {
+  if (proposal.status === "COMPLETE") return { id: "done", title: "Completed" };
+  if (!proposal.materialDueDate) return { id: "none", title: "No due date" };
+  const days = Math.round(
+    (Date.parse(proposal.materialDueDate.slice(0, 10)) - Date.parse(today)) / 86_400_000,
+  );
+  return days < 0
+    ? { id: "overdue", title: "Overdue", days }
+    : days <= 7
+      ? { id: "week", title: "Due in the next 7 days", days }
+      : days <= 30
+        ? { id: "month", title: "Due in the next 30 days", days }
+        : { id: "later", title: "Due later", days };
+}
+const daysText = (days: number) =>
+  days === 0
+    ? "Today"
+    : days === 1
+      ? "Tomorrow"
+      : days > 0
+        ? `In ${days} days`
+        : `${-days} ${days === -1 ? "day" : "days"} late`;
+/** Today's date where the person is. */
+const localToday = () => new Date().toLocaleDateString("en-CA");
 
 /** Cards started on the tracker may not have a name yet. */
 const proposalName = (proposal: Proposal) => proposal.name || proposal.number;
@@ -118,14 +152,11 @@ function Ownership({
     : { proposalId: proposal.id, expectedVersion: proposal.version };
   return (
     <div className="ownership">
-      <span className={`avatar small${owner ? "" : " unassigned"}`}>
-        {owner
-          ? owner.name
-              .split(" ")
-              .map((part) => part[0])
-              .slice(0, 2)
-              .join("")
-          : "—"}
+      <span
+        className={`avatar small${owner ? "" : " unassigned"}`}
+        style={owner ? { background: data.colors[owner.id] } : undefined}
+      >
+        {owner ? initials(owner.name) : "—"}
       </span>
       <span>
         <small>{bom ? "BOM owner" : "Proposal owner"}</small>
@@ -180,6 +211,7 @@ export function ProposalList(props: PageProps) {
         byDueDate(a, b) ||
         proposalCoverage(a.id, data.boms) - proposalCoverage(b.id, data.boms),
     );
+  const today = localToday();
   return (
     <div className="page-stack">
       <PageHeading
@@ -232,11 +264,13 @@ export function ProposalList(props: PageProps) {
           />
         </div>
         <span className="muted count-label">
-          {matches.length} {matches.length === 1 ? "proposal" : "proposals"}
+          {matches.length} {matches.length === 1 ? "proposal" : "proposals"}, soonest due first
         </span>
       </div>
       {matches.length ? (
-        matches.map((proposal) => {
+        matches.map((proposal, index) => {
+          const due = dueGroup(proposal, today);
+          const starts = !index || dueGroup(matches[index - 1]!, today).id !== due.id;
           const boms = data.boms
             .filter((bom) => bom.proposalId === proposal.id)
             .filter(
@@ -246,101 +280,122 @@ export function ProposalList(props: PageProps) {
                 proposal.ownerId === data.user.id,
             );
           return (
-            <section className="panel proposal-group" key={proposal.id}>
-              <header className="proposal-group-header">
-                <button
-                  type="button"
-                  className="text-link proposal-title"
-                  onClick={() => openProposal(proposal.id)}
-                >
-                  <span className="mono">{proposal.number}</span>
-                  <strong>{proposalName(proposal)}</strong>
-                </button>
-                <div className="proposal-meta">
-                  {proposal.missing.length ? (
-                    <Badge tone="amber">Needs {proposal.missing.join(", ")}</Badge>
-                  ) : null}
-                  <TrackerChip proposal={proposal} openCard={props.openCard} />
-                  <Badge tone={proposal.status === "COMPLETE" ? "teal" : "blue"}>
-                    {label(proposal.status)}
-                  </Badge>
-                  <span>Due {formatDate(proposal.materialDueDate)}</span>
-                </div>
-              </header>
-              <div className="proposal-group-sub">
-                <span>
-                  {[proposal.customer, label(proposal.bidType)].filter(Boolean).join(" · ")}
-                </span>
-                <Ownership {...props} proposal={proposal} />
-              </div>
-              {boms.length ? (
-                <div className="table-scroll">
-                  <table className="data-table bom-list-table">
-                    <thead>
-                      <tr>
-                        <th>BOM / configuration</th>
-                        <th>Top-level quantity</th>
-                        <th>Owner</th>
-                        <th>Material coverage</th>
-                        <th>Status</th>
-                        <th>
-                          <span className="sr-only">Open</span>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {boms.map((bom) => (
-                        <tr
-                          className="clickable-row"
-                          key={bom.id}
-                          tabIndex={0}
-                          onClick={() => openProposal(proposal.id, bom.id)}
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter" || event.key === " ") {
-                              event.preventDefault();
-                              openProposal(proposal.id, bom.id);
-                            }
-                          }}
-                          aria-label={`Open ${bom.number}`}
-                        >
-                          <td>
-                            <strong>{bom.name}</strong>
-                            <span className="cell-sub mono">{bom.number}</span>
-                          </td>
-                          <td>{bom.quantity} units</td>
-                          <td>
-                            {data.users.find((user) => user.id === bom.assigneeId)?.name ||
-                              "Unassigned"}
-                          </td>
-                          <td>
-                            <Progress value={bom.completion} />
-                          </td>
-                          <td>
-                            <Badge tone={bom.status === "COMPLETE" ? "teal" : "neutral"}>
-                              {label(bom.status)}
-                            </Badge>
-                          </td>
-                          <td>
-                            <Icon name="arrow" size={17} />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="panel-inline-empty">
-                  <span>No BOMs in this view yet.</span>
+            <div className="due-item" key={proposal.id}>
+              {starts ? (
+                <h2 className={`due-heading is-${due.id}`}>
+                  {due.title}
+                  <span>{matches.filter((row) => dueGroup(row, today).id === due.id).length}</span>
+                </h2>
+              ) : null}
+              <section className={`panel proposal-group is-${due.id}`}>
+                <header className="proposal-group-header">
+                  <div className="due-date">
+                    {proposal.materialDueDate ? (
+                      <>
+                        <small>Due</small>
+                        <strong>
+                          {new Date(proposal.materialDueDate).toLocaleDateString("en-US", {
+                            month: "short",
+                            day: "numeric",
+                            timeZone: "UTC",
+                          })}
+                        </strong>
+                        {"days" in due ? <span>{daysText(due.days!)}</span> : null}
+                      </>
+                    ) : (
+                      <strong>No date</strong>
+                    )}
+                  </div>
                   <button
-                    className="button secondary compact"
                     type="button"
+                    className="text-link proposal-title"
                     onClick={() => openProposal(proposal.id)}
                   >
-                    Open proposal
+                    <span className="mono">{proposal.number}</span>
+                    <strong>{proposalName(proposal)}</strong>
                   </button>
+                  <div className="proposal-meta">
+                    {proposal.missing.length ? (
+                      <Badge tone="amber">Needs {proposal.missing.join(", ")}</Badge>
+                    ) : null}
+                    <TrackerChip proposal={proposal} openCard={props.openCard} />
+                    <Badge tone={proposal.status === "COMPLETE" ? "teal" : "blue"}>
+                      {label(proposal.status)}
+                    </Badge>
+                  </div>
+                </header>
+                <div className="proposal-group-sub">
+                  <span>{proposal.customer}</span>
+                  <Ownership {...props} proposal={proposal} />
                 </div>
-              )}
-            </section>
+                {boms.length ? (
+                  <div className="table-scroll">
+                    <table className="data-table bom-list-table">
+                      <thead>
+                        <tr>
+                          <th>BOM / configuration</th>
+                          <th>Top-level quantity</th>
+                          <th>Owner</th>
+                          <th>Material coverage</th>
+                          <th>Status</th>
+                          <th>
+                            <span className="sr-only">Open</span>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {boms.map((bom) => (
+                          <tr
+                            className="clickable-row"
+                            key={bom.id}
+                            tabIndex={0}
+                            onClick={() => openProposal(proposal.id, bom.id)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                openProposal(proposal.id, bom.id);
+                              }
+                            }}
+                            aria-label={`Open ${bom.number}, ${bom.name}`}
+                          >
+                            <td>
+                              <strong>{bom.name}</strong>
+                            </td>
+                            <td>{bom.quantity} units</td>
+                            <td>
+                              {data.users.find((user) => user.id === bom.assigneeId)?.name ||
+                                "Unassigned"}
+                            </td>
+                            <td>
+                              <Progress value={bom.completion} />
+                            </td>
+                            <td>
+                              <Badge tone={bom.status === "COMPLETE" ? "teal" : "neutral"}>
+                                {label(bom.status)}
+                              </Badge>
+                            </td>
+                            <td>
+                              <Icon name="arrow" size={17} />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="panel-inline-empty">
+                    <span>No BOMs in this view yet.</span>
+                    <button
+                      className="button secondary compact"
+                      type="button"
+                      onClick={() => openProposal(proposal.id)}
+                    >
+                      Open proposal
+                    </button>
+                  </div>
+                )}
+              </section>
+            </div>
           );
         })
       ) : (
@@ -560,6 +615,7 @@ export function ProposalWorkspace(
           Open in tracker
         </button>
       </div>
+      <LongLeadNotice boms={boms} rules={data.sourcingRules} />
       {proposal.missing.length ? (
         <div className="notice warning">
           Still needed: {proposal.missing.join(", ")}. Use Edit details to fill{" "}
@@ -611,7 +667,6 @@ export function ProposalWorkspace(
                     >
                       <span>
                         <strong>{row.name}</strong>
-                        <small className="mono">{row.number}</small>
                       </span>
                       <span>
                         <small>{row.completion}% covered</small>
@@ -707,7 +762,6 @@ export function ProposalWorkspace(
                     >
                       <span>
                         <strong>{row.name}</strong>
-                        <small className="mono">{row.number}</small>
                       </span>
                       <span>
                         <strong>{row.quantity} units</strong>
@@ -741,7 +795,15 @@ export function ProposalWorkspace(
                           onClick={() => open({ type: "item", bomId: bom.id })}
                         >
                           <Icon name="plus" size={15} />
-                          Add line item
+                          Add a line
+                        </button>
+                        <button
+                          type="button"
+                          className="button secondary compact"
+                          disabled={!canEdit && !canEditProposal}
+                          onClick={() => open({ type: "copyBom", bomId: bom.id })}
+                        >
+                          Copy as revision
                         </button>
                         <button
                           type="button"
@@ -749,7 +811,7 @@ export function ProposalWorkspace(
                           disabled={!bom.items.length}
                           onClick={() =>
                             downloadContent(
-                              `${fileSafe(proposal.number)}_${fileSafe(bom.number)}_BOM.xlsx`,
+                              `${fileSafe(bom.number)}_${fileSafe(bom.name)}_BOM.xlsx`,
                               bomWorkbook({
                                 proposal,
                                 bom,
@@ -769,10 +831,10 @@ export function ProposalWorkspace(
                           type="button"
                           className="button teal compact"
                           onClick={() => open({ type: "rfq", bomId: bom.id })}
-                          disabled={!bom.items.some((item) => item.sourceType === "BUY")}
+                          disabled={!bom.items.some(isQuoted)}
                         >
                           <Icon name="send" size={15} />
-                          Prepare RFQ
+                          Request quotes
                         </button>
                       </div>
                     </header>
@@ -783,7 +845,7 @@ export function ProposalWorkspace(
                         <Progress value={bom.completion} />
                       </div>
                       <div>
-                        <small>Quote / LTA</small>
+                        <small>Quotes &amp; agreements</small>
                         <strong>{bom.quoteCoverage}%</strong>
                       </div>
                       <div>
@@ -816,6 +878,7 @@ export function ProposalWorkspace(
                           : "Claim this BOM to add items and select sources."}
                       </div>
                     ) : null}
+                    <MakeBuyAdvice act={act} bom={bom} canEdit={canEdit} />
                     {bom.items.length ? (
                       <BomTable
                         {...props}
@@ -857,9 +920,7 @@ export function ProposalWorkspace(
                         <QualityRequirements
                           bom={bom}
                           picked={picked}
-                          canEdit={canEdit}
                           onShowAll={() => setPickedId(null)}
-                          onEdit={(itemId) => open({ type: "item", bomId: bom.id, itemId })}
                         />
                       </div>
                     </section>
@@ -992,7 +1053,7 @@ export function ProposalWorkspace(
                   </Badge>
                   <div>
                     <strong>
-                      {data.boms.find((row) => row.id === review.bomId)?.number} · version{" "}
+                      {data.boms.find((row) => row.id === review.bomId)?.name} · version{" "}
                       {review.bomVersion}
                     </strong>
                     <p>{review.notes || "No review notes."}</p>
@@ -1023,15 +1084,11 @@ export function ProposalWorkspace(
 function QualityRequirements({
   bom,
   picked,
-  canEdit,
   onShowAll,
-  onEdit,
 }: {
   bom: Bom;
   picked: BomItem | null;
-  canEdit: boolean;
   onShowAll: () => void;
-  onEdit: (itemId: string) => void;
 }) {
   const under = (item: BomItem) => {
     for (let parent = item.parentId; parent; ) {
@@ -1065,23 +1122,9 @@ function QualityRequirements({
           )}
         </div>
       ))}
-      {!lines.length ? (
-        <p className="muted">
-          No quality requirements entered. Add applicable clauses on each part before preparing an
-          RFQ.
-        </p>
-      ) : null}
+      {!lines.length ? <p className="muted">No quality clauses on these parts.</p> : null}
       {picked ? (
         <div className="requirement-actions">
-          {canEdit ? (
-            <button
-              type="button"
-              className="button secondary compact"
-              onClick={() => onEdit(picked.id)}
-            >
-              Edit {picked.partNumber}
-            </button>
-          ) : null}
           <button type="button" className="button ghost compact" onClick={onShowAll}>
             Show all lines
           </button>
@@ -1089,6 +1132,142 @@ function QualityRequirements({
       ) : (
         <p className="muted requirement-hint">Click a BOM line to see only its requirements.</p>
       )}
+    </>
+  );
+}
+
+/** Tells the team, inside the workbench only, that a part on this proposal takes longer to quote. */
+function LongLeadNotice({
+  boms,
+  rules,
+}: {
+  boms: Bom[];
+  rules: PageProps["data"]["sourcingRules"];
+}) {
+  return rules.longLead.map((rule) => {
+    const parts = [
+      ...new Set(
+        boms
+          .filter((bom) => bom.status !== "COMPLETE")
+          .flatMap((bom) => bom.items)
+          .filter((item) => isQuoted(item) && longLeadRule(item, rules)?.id === rule.id)
+          .map((item) => item.partNumber),
+      ),
+    ];
+    return parts.length ? (
+      <div className="notice warning" key={rule.id}>
+        <strong>{rule.notice}</strong> <span className="mono">{parts.join(", ")}</span>
+      </div>
+    ) : null;
+  });
+}
+
+const CHANGES = {
+  BUY_WHOLE: { text: "Buy it whole", sourceType: "BUY", buyComponents: false },
+  BUY_COMPONENTS: { text: "Quote its parts", sourceType: "BUY", buyComponents: true },
+  MARK_BUY: { text: "Change to Buy", sourceType: "BUY", buyComponents: false },
+} as const;
+
+/** Lines whose make or buy code doesn't match what past purchase orders show. */
+function MakeBuyAdvice({
+  act,
+  bom,
+  canEdit,
+}: {
+  act: PageProps["act"];
+  bom: Bom;
+  canEdit: boolean;
+}) {
+  const pos = useLastPos(bom.items.map((item) => item.partNumber));
+  const checks = pos ? makeBuyChecks(bom.items, pos) : [];
+  if (!checks.length) return null;
+  const decide = checks.filter((check) => check.suggest);
+  return (
+    <details className="make-buy-advice" open={decide.length > 0}>
+      <summary>
+        {decide.length
+          ? `${decide.length} make or buy ${decide.length === 1 ? "code" : "codes"} to check`
+          : `${checks.length} make or buy ${checks.length === 1 ? "note" : "notes"} from PO history`}
+      </summary>
+      <ul>
+        {[...decide, ...checks.filter((check) => !check.suggest)].map((check) => {
+          const change = check.suggest ? CHANGES[check.suggest] : null;
+          return (
+            <li key={check.itemId}>
+              <span>
+                <strong className="mono">{check.partNumber}</strong> {check.message}
+              </span>
+              {change && canEdit ? (
+                <ActionButton
+                  action={() =>
+                    act("setMakeBuy", {
+                      bomId: bom.id,
+                      itemId: check.itemId,
+                      expectedVersion: bom.version,
+                      sourceType: change.sourceType,
+                      buyComponents: change.buyComponents,
+                    })
+                  }
+                >
+                  {change.text}
+                </ActionButton>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
+}
+
+/** A line's make or buy code. A Buy part with parts of its own can be bought whole or as parts. */
+function MakeBuySelect({
+  act,
+  bom,
+  item,
+  hasParts,
+}: {
+  act: PageProps["act"];
+  bom: Bom;
+  item: BomItem;
+  hasParts: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const value =
+    item.sourceType === "MAKE" ? "MAKE" : item.buyComponents && hasParts ? "PARTS" : "BUY";
+  return (
+    <>
+      <select
+        className="make-buy"
+        data-value={value}
+        aria-label={`Make or buy ${item.partNumber}`}
+        disabled={busy}
+        value={value}
+        onChange={(event) => {
+          const next = event.target.value;
+          setBusy(true);
+          setError("");
+          void act("setMakeBuy", {
+            bomId: bom.id,
+            itemId: item.id,
+            expectedVersion: bom.version,
+            sourceType: next === "MAKE" ? "MAKE" : "BUY",
+            buyComponents: next === "PARTS",
+          })
+            .catch((cause: Error) => setError(cause.message))
+            .finally(() => setBusy(false));
+        }}
+      >
+        <option value="MAKE">Make</option>
+        <option value="BUY">{hasParts ? "Buy whole" : "Buy"}</option>
+        {hasParts ? <option value="PARTS">Buy its parts</option> : null}
+      </select>
+      {error ? (
+        <span className="inline-error" role="alert">
+          {error}
+        </span>
+      ) : null}
     </>
   );
 }
@@ -1102,7 +1281,7 @@ function BomTable(
     onPick?: (itemId: string) => void;
   },
 ) {
-  const { data, bom, canEdit, open, focusItemId, pickedId, onPick } = props;
+  const { data, act, bom, canEdit, open, focusItemId, pickedId, onPick } = props;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   // A line an audit finding led to shows even under a collapsed parent.
   const opened = new Set<string>();
@@ -1130,8 +1309,9 @@ function BomTable(
           <tr>
             <th>Part / description</th>
             <th>Rev / level</th>
-            <th>Total quantity</th>
-            <th>Coverage &amp; selected basis</th>
+            <th>Quantity</th>
+            <th>Make / buy</th>
+            <th>Source</th>
             <th>Actions</th>
           </tr>
         </thead>
@@ -1143,7 +1323,7 @@ function BomTable(
               <tr
                 key={item.id}
                 id={`bom-line-${item.id}`}
-                className={`indent-level-${Math.min(item.level, 3)}${item.sourceType === "MAKE" ? " make-row" : ""}${item.id === focusItemId ? " is-focused" : ""}${onPick ? " is-pickable" : ""}${item.id === pickedId ? " is-picked" : ""}`}
+                className={`indent-level-${Math.min(item.level, 3)}${item.sourceType === "MAKE" ? " make-row" : ""}${item.role === "INCLUDED" ? " included-row" : ""}${item.id === focusItemId ? " is-focused" : ""}${onPick ? " is-pickable" : ""}${item.id === pickedId ? " is-picked" : ""}`}
                 aria-selected={onPick ? item.id === pickedId : undefined}
                 tabIndex={onPick ? 0 : undefined}
                 onClick={(event) => {
@@ -1201,7 +1381,18 @@ function BomTable(
                 </td>
                 <td>
                   <strong>{item.quantity}</strong>
-                  <span className="cell-sub">units / scenario</span>
+                  <span className="cell-sub">units</span>
+                </td>
+                <td>
+                  {canEdit ? (
+                    <MakeBuySelect act={act} bom={bom} item={item} hasParts={hasChildren} />
+                  ) : item.sourceType === "MAKE" ? (
+                    "Make"
+                  ) : item.role === "COMPONENTS" ? (
+                    "Buy its parts"
+                  ) : (
+                    "Buy"
+                  )}
                 </td>
                 <td>
                   <div className="source-coverage">
@@ -1209,14 +1400,14 @@ function BomTable(
                       tone={
                         item.coverage === "MAKE"
                           ? "orange"
-                          : item.coverage === "UNPRICED"
+                          : ["UNPRICED", "INCLUDED", "COMPONENTS"].includes(item.coverage)
                             ? "neutral"
                             : item.coverage === "HISTORICAL" || item.coverage === "ESTIMATE"
                               ? "amber"
                               : "teal"
                       }
                     >
-                      {coverageLabel(item.coverage)}
+                      {quote ? quoteLabel(quote, data.agreements) : coverageLabel(item)}
                     </Badge>
                     {quote ? (
                       <span>
@@ -1230,7 +1421,7 @@ function BomTable(
                 </td>
                 <td>
                   <div className="line-actions">
-                    {item.sourceType === "BUY" ? (
+                    {isQuoted(item) ? (
                       <>
                         <button
                           type="button"
@@ -1255,13 +1446,13 @@ function BomTable(
                           Record quote
                         </button>
                       </>
-                    ) : canEdit ? (
+                    ) : canEdit && item.role !== "INCLUDED" ? (
                       <button
                         type="button"
                         className="button secondary compact"
                         onClick={() => open({ type: "item", bomId: bom.id, parentId: item.id })}
                       >
-                        Add component
+                        Add a part
                       </button>
                     ) : null}
                     {canEdit ? (
@@ -1271,6 +1462,17 @@ function BomTable(
                         onClick={() => open({ type: "item", bomId: bom.id, itemId: item.id })}
                       >
                         Edit
+                      </button>
+                    ) : null}
+                    {canEdit ? (
+                      <button
+                        type="button"
+                        className="icon-button remove-line"
+                        aria-label={`Remove ${item.partNumber}`}
+                        title="Remove line"
+                        onClick={() => open({ type: "removeItem", bomId: bom.id, itemId: item.id })}
+                      >
+                        <Icon name="trash" size={16} />
                       </button>
                     ) : null}
                   </div>
@@ -1287,12 +1489,11 @@ function BomTable(
 export function RfqPage(props: PageProps) {
   const { data, open, openProposal } = props;
   const [search, setSearch] = useState("");
-  const [tab, setTab] = useState("demand");
   const entries = data.boms
     .filter((bom) => bom.status !== "COMPLETE")
     .flatMap((bom) =>
       bom.items
-        .filter((item) => item.sourceType === "BUY")
+        .filter((item) => isQuoted(item))
         .map((item) => ({
           item,
           bom,
@@ -1328,29 +1529,11 @@ export function RfqPage(props: PageProps) {
             disabled={!entries.length}
           >
             <Icon name="plus" size={17} />
-            Prepare RFQ
+            Request quotes
           </button>
         }
       />
       <div className="filter-bar">
-        <SlideGroup active={tab} className="segmented">
-          <button
-            type="button"
-            aria-pressed={tab === "demand"}
-            className={tab === "demand" ? "selected" : ""}
-            onClick={() => setTab("demand")}
-          >
-            Shared demand
-          </button>
-          <button
-            type="button"
-            aria-pressed={tab === "packages"}
-            className={tab === "packages" ? "selected" : ""}
-            onClick={() => setTab("packages")}
-          >
-            Prepared packages ({data.rfqs.length})
-          </button>
-        </SlideGroup>
         <div className="search-field">
           <Icon name="search" size={17} />
           <input
@@ -1361,209 +1544,145 @@ export function RfqPage(props: PageProps) {
           />
         </div>
       </div>
-      {tab === "demand" ? (
-        matching.length ? (
-          matching.map((group) => (
-            <section className="panel demand-card" key={group[0].item.id}>
-              <header className="panel-header">
-                <div>
-                  <h2 className="mono">
-                    {group[0].item.partNumber} <small>Rev {group[0].item.revision}</small>
-                  </h2>
-                  <p>{group[0].item.description}</p>
-                </div>
-                <div className="button-row">
-                  <Badge tone="teal">
+      {matching.length ? (
+        matching.map((group) => (
+          <section className="panel demand-card" key={group[0].item.id}>
+            <header className="panel-header">
+              <div>
+                <h2 className="mono">
+                  {group[0].item.partNumber} <small>Rev {group[0].item.revision}</small>
+                </h2>
+                <p>{group[0].item.description}</p>
+              </div>
+              <div className="button-row">
+                {longLeadRule(group[0].item, data.sourcingRules) ? (
+                  <Badge tone="amber">
+                    {longLeadRule(group[0].item, data.sourcingRules)!.name}
+                  </Badge>
+                ) : null}
+                {new Set(group.map((entry) => entry.proposal.id)).size > 1 ? (
+                  <Badge tone="blue">
                     {new Set(group.map((entry) => entry.proposal.id)).size} proposals
                   </Badge>
-                  <button
-                    type="button"
-                    className="button teal compact"
-                    onClick={() =>
-                      open({ type: "rfq", itemIds: group.map((entry) => entry.item.id) })
-                    }
-                  >
-                    Review request
-                    <Icon name="arrow" size={15} />
-                  </button>
-                </div>
-              </header>
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Proposal / BOM</th>
-                      <th>Analyst</th>
-                      <th>Quantity scenario</th>
-                      <th>Coverage</th>
-                      <th>Existing RFQs</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {group.map(({ item, bom, proposal }) => (
-                      <tr key={item.id}>
-                        <td>
-                          <button
-                            className="text-link"
-                            type="button"
-                            onClick={() => openProposal(proposal.id, bom.id)}
-                          >
-                            {proposal.number}
-                          </button>
-                          <span className="cell-sub">
-                            {bom.name} · {bom.number}
-                          </span>
-                        </td>
-                        <td>
-                          {data.users.find((user) => user.id === bom.assigneeId)?.name ||
-                            "Unassigned"}
-                        </td>
-                        <td>
-                          <strong>{item.quantity} units</strong>
-                        </td>
-                        <td>
-                          <Badge tone={item.coverage === "UNPRICED" ? "neutral" : "teal"}>
-                            {coverageLabel(item.coverage)}
-                          </Badge>
-                        </td>
-                        <td>
-                          {data.rfqs
-                            .filter((rfq) =>
-                              rfq.items.some((line) => line.bomItemIds.includes(item.id)),
-                            )
-                            .map((rfq) => rfq.number)
-                            .join(", ") || "None prepared"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                ) : null}
+                <button
+                  type="button"
+                  className="button teal compact"
+                  onClick={() =>
+                    open({ type: "rfq", itemIds: group.map((entry) => entry.item.id) })
+                  }
+                >
+                  Request quotes
+                  <Icon name="arrow" size={15} />
+                </button>
               </div>
-            </section>
-          ))
-        ) : (
-          <section className="panel">
-            <EmptyState title="No matching demand" icon="send" />
+            </header>
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Proposal / BOM</th>
+                    <th>Analyst</th>
+                    <th>Quantity</th>
+                    <th>Coverage</th>
+                    <th>RFQs</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {group.map(({ item, bom, proposal }) => (
+                    <tr key={item.id}>
+                      <td>
+                        <button
+                          className="text-link"
+                          type="button"
+                          onClick={() => openProposal(proposal.id, bom.id)}
+                        >
+                          {proposal.number}
+                        </button>
+                        <span className="cell-sub">{bom.name}</span>
+                      </td>
+                      <td>
+                        {data.users.find((user) => user.id === bom.assigneeId)?.name ||
+                          "Unassigned"}
+                      </td>
+                      <td>
+                        <strong>{item.quantity} units</strong>
+                      </td>
+                      <td>
+                        <Badge tone={item.coverage === "UNPRICED" ? "neutral" : "teal"}>
+                          {coverageLabel(item)}
+                        </Badge>
+                      </td>
+                      <td>
+                        {data.rfqs
+                          .filter((rfq) =>
+                            rfq.items.some((line) => line.bomItemIds.includes(item.id)),
+                          )
+                          .map((rfq) => (
+                            <OpenEmails {...props} rfq={rfq} key={rfq.id} />
+                          ))}
+                        {data.rfqs.some((rfq) =>
+                          rfq.items.some((line) => line.bomItemIds.includes(item.id)),
+                        ) ? null : (
+                          <span className="muted">None yet</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
-        )
+        ))
       ) : (
-        <div className="page-stack">
-          {data.rfqs.map((rfq) => (
-            <RfqCard {...props} rfq={rfq} key={rfq.id} />
-          ))}
-          {!data.rfqs.length ? (
-            <section className="panel">
-              <EmptyState title="No RFQ packages prepared" icon="send" />
-            </section>
-          ) : null}
-        </div>
+        <section className="panel">
+          <EmptyState title="Nothing to quote" icon="send" />
+        </section>
       )}
     </div>
   );
 }
 
-function RfqCard({ data, act, rfq }: PageProps & { rfq: Rfq }) {
-  const [files, setFiles] = useState<
-    Array<{ filename: string; content: string; mimeType: string; supplierId: string }>
-  >([]);
-  async function prepareExport() {
-    const result = await act("exportRfq", { rfqId: rfq.id, expectedVersion: rfq.version });
-    const output = result.data;
-    const candidates = Array.isArray(output?.files) ? output.files : output ? [output] : [];
-    const downloads = candidates.filter(
-      (file): file is { filename: string; content: string; mimeType: string; supplierId: string } =>
-        typeof file === "object" &&
-        file !== null &&
-        typeof file.filename === "string" &&
-        typeof file.content === "string" &&
-        typeof file.mimeType === "string" &&
-        typeof file.supplierId === "string",
-    );
-    if (!downloads.length)
-      throw new Error("The export was saved, but no download content was returned.");
-    setFiles(downloads);
-  }
+/** Opens a saved RFQ's emails again, with its latest dates. */
+function OpenEmails({ data, act, rfq }: PageProps & { rfq: Rfq }) {
+  const pos = useLastPos(rfq.items.map((item) => item.partNumber));
+  const rules = data.sourcingRules;
   return (
-    <section className="panel">
-      <header className="panel-header">
-        <div>
-          <h2 className="mono">{rfq.number}</h2>
-          <p>
-            Response due {formatDate(rfq.responseDueDate)} · Requested validity{" "}
-            {formatDate(rfq.requestedValidThrough)}
-          </p>
-        </div>
-        <div className="button-row">
-          <Badge tone={rfq.status === "EXPORTED" ? "teal" : "neutral"}>{label(rfq.status)}</Badge>
-          <ActionButton action={prepareExport}>Prepare supplier CSV files</ActionButton>
-        </div>
-      </header>
-      <div className="table-scroll">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Part / revision</th>
-              <th>Separate quantity scenarios</th>
-              <th>Supplier audience</th>
-              <th>Associated BOM lines</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rfq.items.map((item) => (
-              <tr key={item.id}>
-                <td>
-                  <strong className="mono">{item.partNumber}</strong>
-                  <span className="cell-sub">Revision {item.revision}</span>
-                </td>
-                <td>{item.quantities.join(" · ")}</td>
-                <td>
-                  {item.supplierIds
-                    .map(
-                      (id) =>
-                        data.suppliers.find((supplier) => supplier.id === id)?.name ||
-                        "Unknown supplier",
-                    )
-                    .join(", ")}
-                </td>
-                <td>{item.bomItemIds.length} lines</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {files.length ? (
-        <div className="recipient-downloads">
-          <strong>Recipient-specific files</strong>
-          <p>
-            Download the file for each supplier. Competitor identities and other supplier audiences
-            are excluded.
-          </p>
-          <div className="button-row">
-            {files.map((file) => (
-              <button
-                className="button secondary compact"
-                type="button"
-                key={file.supplierId}
-                onClick={() => downloadContent(file.filename, file.content, file.mimeType)}
-              >
-                Download for{" "}
-                {data.suppliers.find((supplier) => supplier.id === file.supplierId)?.name ||
-                  "supplier"}
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : null}
-    </section>
+    <span className="rfq-link">
+      <span>
+        <strong className="mono">{rfq.number}</strong>
+        <small>
+          {rfq.askReturnDate ? "Return date asked" : `Due ${formatDate(rfq.responseDueDate)}`}
+        </small>
+      </span>
+      <ActionButton
+        action={async () =>
+          openInOutlook(
+            await draftRfqEmails(act, [rfq.id]),
+            rules,
+            rules.includeLastPo ? pos : null,
+          )
+        }
+      >
+        Open emails
+      </ActionButton>
+    </span>
   );
 }
 
-function coverageLabel(coverage: BomItem["coverage"]) {
-  return coverage === "MAKE"
-    ? "Make"
-    : coverage === "UNPRICED"
-      ? "Not sourced"
-      : kindLabel(coverage);
+function coverageLabel(item: BomItem) {
+  switch (item.coverage) {
+    case "MAKE":
+      return "Make";
+    case "UNPRICED":
+      return "Not sourced";
+    case "INCLUDED":
+      return `Comes with ${item.includedIn}`;
+    case "COMPONENTS":
+      return "Bought as parts";
+    default:
+      return kindLabel(item.coverage);
+  }
 }
 
 export function QuotesPage(props: PageProps) {
@@ -1602,7 +1721,6 @@ export function QuotesPage(props: PageProps) {
           {[
             ["ALL", "All"],
             ["QUOTE", "Supplier Quotes"],
-            ["LTA", "Agreement Prices"],
             ["HISTORICAL", "PO History"],
             ["ESTIMATE", "Estimates"],
           ].map(([id, title]) => (
@@ -1627,146 +1745,14 @@ export function QuotesPage(props: PageProps) {
           />
         </div>
       </div>
-      {kind === "LTA" ? (
-        <AgreementPrices {...props} search={text} />
-      ) : (
-        <QuoteTable {...props} quotes={quotes} />
-      )}
+      <QuoteTable {...props} quotes={quotes} />
+      {props.data.sourcingRules.quoteMonths ? (
+        <p className="muted">
+          Expired quotes are removed after {props.data.sourcingRules.quoteMonths} months, unless a
+          BOM uses their price.
+        </p>
+      ) : null}
     </div>
-  );
-}
-
-/**
- * Every agreement that hasn't ended, with the prices recorded for each of its parts. The same
- * agreements as the Price Agreements tab, so the counts agree; parts with no price say so.
- */
-function AgreementPrices({ data, open, search }: PageProps & { search: string }) {
-  const today = new Date().toISOString().slice(0, 10);
-  const agreements = data.agreements.filter(
-    (agreement) =>
-      (!agreement.expiresDate || agreement.expiresDate >= today) &&
-      [agreement.supplier, agreement.program ?? "", ...agreement.partNumbers]
-        .join(" ")
-        .toLowerCase()
-        .includes(search),
-  );
-  const priced = (agreementId: string, part: string) =>
-    data.quotes.filter(
-      (quote) =>
-        quote.kind === "LTA" &&
-        quote.agreementId === agreementId &&
-        quote.partNumber.toUpperCase() === part.toUpperCase(),
-    );
-  const parts = agreements.flatMap((agreement) =>
-    agreement.partNumbers.map((part) => priced(agreement.id, part).length > 0),
-  );
-  if (!agreements.length)
-    return (
-      <section className="panel">
-        <EmptyState title="No price agreements in effect" icon="quote" />
-      </section>
-    );
-  return (
-    <section className="panel">
-      <header className="panel-header">
-        <h2>
-          {agreements.length} agreement{agreements.length === 1 ? "" : "s"} in effect
-        </h2>
-        <span className="muted">
-          {parts.filter(Boolean).length} of {parts.length} parts have a price
-        </span>
-      </header>
-      <div className="table-scroll">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Agreement</th>
-              <th>Part</th>
-              <th>Price</th>
-              <th>Ends</th>
-              <th>
-                <span className="sr-only">Details</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {agreements.flatMap((agreement) =>
-              (agreement.partNumbers.length ? agreement.partNumbers : [""]).map((part, index) => {
-                const prices = part ? priced(agreement.id, part) : [];
-                return (
-                  <tr key={`${agreement.id}-${part}`} className={index ? "is-continued" : ""}>
-                    <td>
-                      {index === 0 ? (
-                        <>
-                          <strong>{agreement.supplier}</strong>
-                          {agreement.program ? (
-                            <span className="cell-sub">{agreement.program}</span>
-                          ) : null}
-                        </>
-                      ) : null}
-                    </td>
-                    <td className="mono">{part || "No parts listed"}</td>
-                    <td>
-                      {prices.length ? (
-                        prices.map((quote) => (
-                          <span className="cell-sub" key={quote.id}>
-                            {quote.tiers.length
-                              ? quote.tiers
-                                  .map(
-                                    (tier) =>
-                                      `${tier.min}–${tier.max || "∞"}: ${money(tier.unitPrice, quote.currency, 6)}`,
-                                  )
-                                  .join(" · ")
-                              : quote.packCost
-                                ? `${money(quote.packCost, quote.currency)} per pack of ${quote.packQuantity}`
-                                : "See details"}
-                          </span>
-                        ))
-                      ) : (
-                        <Badge tone="neutral">No price recorded</Badge>
-                      )}
-                    </td>
-                    <td>
-                      {index === 0
-                        ? agreement.expiresDate
-                          ? formatDate(agreement.expiresDate)
-                          : "No end date"
-                        : null}
-                    </td>
-                    <td>
-                      {prices.length ? (
-                        <button
-                          className="button secondary compact"
-                          type="button"
-                          onClick={() => open({ type: "quoteDetails", quoteId: prices[0]!.id })}
-                        >
-                          View details
-                        </button>
-                      ) : part ? (
-                        <button
-                          className="button secondary compact"
-                          type="button"
-                          onClick={() =>
-                            open({
-                              type: "quote",
-                              kind: "LTA",
-                              agreementId: agreement.id,
-                              partNumber: part,
-                            })
-                          }
-                        >
-                          Add price
-                        </button>
-                      ) : null}
-                    </td>
-                  </tr>
-                );
-              }),
-            )}
-          </tbody>
-        </table>
-      </div>
-    </section>
   );
 }
 
@@ -1792,13 +1778,13 @@ function QuoteTable({
       ) : null}
       {quotes.length ? (
         <div className="table-scroll">
-          <table className="data-table">
+          <table className="data-table fits">
             <thead>
               <tr>
                 <th>Part / quote reference</th>
                 <th>Supplier</th>
                 <th>Type</th>
-                <th>Quantity ranges</th>
+                <th>Unit price</th>
                 <th>Valid through</th>
                 <th>Lead time</th>
                 <th>
@@ -1821,13 +1807,31 @@ function QuoteTable({
                   </td>
                   <td>
                     <Badge tone={undatedPrice(quote.kind) ? "amber" : "teal"}>
-                      {kindLabel(quote.kind)}
+                      {quoteLabel(quote, data.agreements)}
                     </Badge>
+                    {quote.kind === "LTA" ? (
+                      <span className="cell-sub">
+                        <SavedAt
+                          value={
+                            data.agreements.find((row) => row.id === quote.agreementId)?.fileRef ||
+                            quote.evidenceReference
+                          }
+                          text="Open the agreement"
+                        />
+                      </span>
+                    ) : null}
                   </td>
                   <td>
-                    {quote.tiers.map((tier, index) => (
-                      <span className="cell-sub" key={index}>
-                        {tier.min}–{tier.max || "∞"}: {money(tier.unitPrice, quote.currency, 6)}
+                    {quote.tiers.length ? (
+                      <strong>{money(quote.tiers[0]!.unitPrice, quote.currency, 6)}</strong>
+                    ) : quote.packCost ? (
+                      <strong>
+                        {money(quote.packCost, quote.currency)} per {quote.packQuantity}
+                      </strong>
+                    ) : null}
+                    {quote.tiers.slice(1).map((tier) => (
+                      <span className="cell-sub" key={tier.min}>
+                        {money(tier.unitPrice, quote.currency, 6)} at {tier.min}+
                       </span>
                     ))}
                   </td>
@@ -1869,27 +1873,34 @@ function QuoteTable({
 }
 
 export function SuppliersPage(props: PageProps) {
-  const { data, open } = props;
+  const { data, act, open } = props;
   const [search, setSearch] = useState("");
+  const source = useDataSources()?.suppliers;
   const suppliers = data.suppliers.filter((supplier) =>
-    [supplier.name, supplier.email, ...supplier.commodityCodes]
+    [supplier.name, supplier.contactName, supplier.email, ...supplier.commodityCodes]
       .join(" ")
       .toLowerCase()
       .includes(search.toLowerCase()),
+  );
+  const add = (
+    <button className="button primary" type="button" onClick={() => open({ type: "supplier" })}>
+      <Icon name="plus" size={17} />
+      Add supplier
+    </button>
   );
   return (
     <div className="page-stack">
       <PageHeading
         title="Suppliers"
         actions={
-          <button
-            className="button primary"
-            type="button"
-            onClick={() => open({ type: "supplier" })}
-          >
-            <Icon name="plus" size={17} />
-            Add supplier
-          </button>
+          <>
+            {source && source.mode !== "off" ? (
+              <ActionButton className="button secondary" action={() => act("syncSuppliers", {})}>
+                Refresh from {source.label}
+              </ActionButton>
+            ) : null}
+            {add}
+          </>
         }
       />
       <div className="filter-bar">
@@ -1907,95 +1918,92 @@ export function SuppliersPage(props: PageProps) {
       <section className="panel">
         {suppliers.length ? (
           <div className="table-scroll">
-            <table className="data-table">
+            <table className="data-table fits">
               <thead>
                 <tr>
                   <th>Supplier</th>
-                  <th>RFQ eligibility</th>
-                  <th>Strategy</th>
-                  <th>Commodity codes</th>
+                  <th>Contact</th>
+                  <th>RFQs</th>
                   <th>Size &amp; status</th>
-                  <th>Evidence / reference</th>
+                  <th>Commodity codes</th>
                   <th>
-                    <span className="sr-only">Manage</span>
+                    <span className="sr-only">Edit</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {suppliers.map((supplier) => (
-                  <tr key={supplier.id}>
-                    <td>
-                      <strong>{supplier.name}</strong>
-                      <span className="cell-sub">{supplier.email}</span>
-                    </td>
-                    <td>
-                      <Badge tone={supplier.eligibility === "ELIGIBLE" ? "teal" : "amber"}>
-                        {label(supplier.eligibility)}
-                      </Badge>
-                    </td>
-                    <td>{label(supplier.strategy)}</td>
-                    <td>{supplier.commodityCodes.join(", ") || "Not assigned"}</td>
-                    <td>
-                      <Badge tone={supplier.businessSize === "UNKNOWN" ? "amber" : "neutral"}>
-                        {supplier.businessSize === "UNKNOWN"
-                          ? "Size not recorded"
-                          : supplier.businessSize === "SMALL"
-                            ? "Small"
-                            : "Large"}
-                      </Badge>
-                      {supplier.socioeconomic.length ? (
-                        <span className="cell-sub">
-                          {supplier.socioeconomic
-                            .map((status) =>
-                              status === "HUBZONE"
-                                ? "HUBZone"
-                                : status === "INDIAN_TRIBE"
-                                  ? "Indian tribe"
-                                  : status,
-                            )
-                            .join(" · ")}
-                        </span>
-                      ) : null}
-                      <span className="cell-sub">
-                        {supplier.statusVerifiedOn
-                          ? `Checked ${formatDate(supplier.statusVerifiedOn)}`
-                          : "Not checked"}
-                      </span>
-                    </td>
-                    <td className="reference-cell">
-                      {supplier.evidenceNote || "No verification reference"}
-                    </td>
-                    <td>
-                      {data.user.role === "MANAGER" ? (
-                        <button
-                          className="button secondary compact"
-                          type="button"
-                          onClick={() => open({ type: "supplier", supplierId: supplier.id })}
-                        >
-                          Manage supplier
+                {suppliers.map((supplier) => {
+                  const edit = () => open({ type: "supplier", supplierId: supplier.id });
+                  return (
+                    <tr
+                      key={supplier.id}
+                      className="clickable-row"
+                      tabIndex={0}
+                      aria-label={`Open ${supplier.name}`}
+                      onClick={edit}
+                      onKeyDown={(event) => {
+                        if (event.target !== event.currentTarget) return;
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          edit();
+                        }
+                      }}
+                    >
+                      <td>
+                        <strong>{supplier.name}</strong>
+                      </td>
+                      <td>
+                        {supplier.contactName ? <span>{supplier.contactName}</span> : null}
+                        {[supplier.email, ...supplier.extraEmails].filter(Boolean).map((email) => (
+                          <span className="cell-sub" key={email}>
+                            {email}
+                          </span>
+                        ))}
+                        {!supplier.email && !supplier.extraEmails.length ? (
+                          <span className="cell-sub">No email yet</span>
+                        ) : null}
+                        {supplier.ccEmails.map((email) => (
+                          <span className="cell-sub" key={`cc-${email}`}>
+                            CC {email}
+                          </span>
+                        ))}
+                      </td>
+                      <td>
+                        <QuoteStatus supplier={supplier} />
+                      </td>
+                      <td>
+                        {sizeLabel(supplier.businessSize)}
+                        {supplier.socioeconomic.length ? (
+                          <span className="cell-sub">
+                            {supplier.socioeconomic
+                              .map((status) =>
+                                status === "HUBZONE"
+                                  ? "HUBZone"
+                                  : status === "INDIAN_TRIBE"
+                                    ? "Indian tribe"
+                                    : status,
+                              )
+                              .join(" · ")}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td>{supplier.commodityCodes.join(", ") || "None"}</td>
+                      <td>
+                        <button className="button secondary compact" type="button" tabIndex={-1}>
+                          Edit
                         </button>
-                      ) : (
-                        <span className="muted">Manager-managed</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         ) : (
           <EmptyState
-            title="Build your supplier directory"
+            title={data.suppliers.length ? "No suppliers match" : "No suppliers yet"}
             icon="supplier"
-            action={
-              <button
-                className="button primary"
-                type="button"
-                onClick={() => open({ type: "supplier" })}
-              >
-                Add supplier
-              </button>
-            }
+            action={data.suppliers.length ? undefined : add}
           />
         )}
       </section>
@@ -2003,7 +2011,7 @@ export function SuppliersPage(props: PageProps) {
   );
 }
 
-export function InboxPage({ data, act, openProposal }: PageProps) {
+export function InboxPage({ data, act, open, openProposal, openTask }: PageProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const messages = data.notifications.filter((row) => !unreadOnly || !row.read);
@@ -2012,6 +2020,32 @@ export function InboxPage({ data, act, openProposal }: PageProps) {
   const proposal = data.proposals.find(
     (row) => row.id === message?.entityId || row.id === bom?.proposalId,
   );
+  const supplier = data.suppliers.find((row) => row.id === message?.entityId);
+  const rfq = data.rfqs.find((row) => row.id === message?.entityId);
+  // Every message leads to its record, unless that record is gone.
+  const target = !message
+    ? null
+    : proposal
+      ? {
+          text: bom ? "Open the BOM" : "Open the proposal",
+          run: () => openProposal(proposal.id, bom?.id),
+        }
+      : message.title === "Action item assigned" && message.entityId
+        ? { text: "Open the action item", run: () => openTask(message.entityId!) }
+        : supplier
+          ? {
+              text: "Open the supplier",
+              run: () => open({ type: "supplier", supplierId: supplier.id }),
+            }
+          : rfq
+            ? { text: "Open RFQs", run: () => go("rfqs") }
+            : null;
+  const openTarget = () => {
+    if (!message || !target) return;
+    if (!message.read)
+      void act("markNotificationRead", { notificationId: message.id }).catch(() => undefined);
+    target.run();
+  };
   return (
     <div className="page-stack">
       <PageHeading title="Inbox" />
@@ -2076,16 +2110,14 @@ export function InboxPage({ data, act, openProposal }: PageProps) {
               <h2>{message.title}</h2>
               <p className="preserve-lines">{message.message}</p>
               <div className="button-row">
-                {proposal ? (
-                  <button
-                    type="button"
-                    className="button primary"
-                    onClick={() => openProposal(proposal.id, bom?.id)}
-                  >
-                    Open related work
+                {target ? (
+                  <button type="button" className="button primary" onClick={openTarget}>
+                    {target.text}
                     <Icon name="arrow" size={16} />
                   </button>
-                ) : null}
+                ) : (
+                  <span className="muted">What this was about has been deleted.</span>
+                )}
                 {!message.read ? (
                   <ActionButton
                     action={() => act("markNotificationRead", { notificationId: message.id })}

@@ -1,16 +1,48 @@
 import type { BomItem, Supplier } from "../shared/contracts";
+import type { LastPo } from "./procurement";
+import { longDate } from "./rfqEmail";
 import { requirementKey, validQuantity } from "./commercial";
 
-export function recommendSuppliers(suppliers: Supplier[], commodityCode: string): Supplier[] {
-  if (!commodityCode.trim()) return [];
+export type SupplierPick = { supplier: Supplier; reason: string };
+const sameName = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
+
+/**
+ * Who to send an RFQ to: suppliers we've bought the part from, latest first, then suppliers of its
+ * commodity. `by` sets which of the two are used and in what order. Suppliers on hold are left out.
+ */
+export function recommendSuppliers(
+  suppliers: Supplier[],
+  item: Pick<BomItem, "partNumber" | "commodityCode">,
+  pos: LastPo[] = [],
+  by: ("PO_HISTORY" | "COMMODITY")[] = ["PO_HISTORY", "COMMODITY"],
+): SupplierPick[] {
+  const eligible = suppliers.filter((supplier) => supplier.eligibility === "ELIGIBLE");
+  const code = item.commodityCode.trim().toUpperCase();
   const rank = { GROW: 0, MAINTAIN: 1, EXIT: 2 };
-  return suppliers
-    .filter(
-      (supplier) =>
-        supplier.eligibility === "ELIGIBLE" && supplier.commodityCodes.includes(commodityCode),
-    )
-    .sort((a, b) => rank[a.strategy] - rank[b.strategy] || a.name.localeCompare(b.name))
-    .slice(0, 4);
+  const picks = {
+    PO_HISTORY: () =>
+      pos
+        .filter((po) => sameName(po.partNumber, item.partNumber))
+        .sort((a, b) => b.poDate.localeCompare(a.poDate))
+        .flatMap((po) => {
+          const supplier = eligible.find((row) => sameName(row.name, po.supplier));
+          return supplier
+            ? [{ supplier, reason: `Bought on PO ${po.poNumber}, ${longDate(po.poDate)}` }]
+            : [];
+        }),
+    COMMODITY: () =>
+      eligible
+        .filter(
+          (supplier) =>
+            code && supplier.commodityCodes.some((value) => value.toUpperCase() === code),
+        )
+        .sort((a, b) => rank[a.strategy] - rank[b.strategy] || a.name.localeCompare(b.name))
+        .map((supplier) => ({ supplier, reason: `Supplies ${code}` })),
+  };
+  const found = new Map<string, SupplierPick>();
+  for (const pick of by.flatMap((source) => picks[source]()))
+    if (!found.has(pick.supplier.id)) found.set(pick.supplier.id, pick);
+  return [...found.values()].slice(0, 4);
 }
 
 export type RfqDemand = Pick<
@@ -71,7 +103,6 @@ export function validateHierarchy(
     while (current.parentId) {
       const parent = byId.get(current.parentId);
       if (!parent) return "Parent assembly must belong to the same BOM.";
-      if (parent.sourceType !== "MAKE") return "Only a Make assembly may contain subcomponents.";
       if (seen.has(parent.id)) return "A BOM cannot contain a circular assembly relationship.";
       seen.add(parent.id);
       if (++depth > 20) return "Use no more than twenty assembly levels.";

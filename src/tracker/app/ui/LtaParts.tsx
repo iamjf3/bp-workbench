@@ -356,9 +356,6 @@ export function LtaEditor({ open, agreement, onClose }: { open: boolean; agreeme
               ))}
             </datalist>
           </Field>
-          <Field label="Part numbers" required hint={partList.length > 1 ? `${partList.length} part numbers` : 'One per line, or separated by commas.'}>
-            <textarea className={cx('input mono', tried && !partList.length && 'is-invalid')} rows={2} value={parts} maxLength={4000} placeholder="e.g. SYN-12345-01" onChange={(e) => setParts(e.target.value)} />
-          </Field>
           <Field label="Program">
             <input className="input" value={program} maxLength={120} list="lta-programs" placeholder="Program it supports" onChange={(e) => setProgram(e.target.value)} />
             <datalist id="lta-programs">
@@ -368,6 +365,9 @@ export function LtaEditor({ open, agreement, onClose }: { open: boolean; agreeme
             </datalist>
           </Field>
         </div>
+        <Field label="Part numbers" required hint={partList.length > 1 ? `${partList.length} part numbers` : 'One per line, or separated by commas.'}>
+          <textarea className={cx('input mono parts-input', tried && !partList.length && 'is-invalid')} rows={Math.min(6, Math.max(1, parts.split('\n').length))} value={parts} maxLength={4000} placeholder="e.g. SYN-12345-01" onChange={(e) => setParts(e.target.value)} />
+        </Field>
         <Field label="Owner" group required hint="A teammate, Supply Chain PM, buyer or anyone else.">
           <PersonPicker label="Owner" single value={owner} onChange={(v) => { setOwner(v); setCollabs((c) => c.filter((x) => !v.some((o) => personKey(o) === personKey(x)))); }} />
         </Field>

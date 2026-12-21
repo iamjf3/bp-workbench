@@ -24,14 +24,17 @@ import {
   validateQuoteCommercial,
 } from "@/domain/commercial";
 import { groupRfqDemand, validateHierarchy } from "@/domain/sourcing";
+import { lineRoles } from "@/domain/procurement";
+import { oldQuotes, sourcingRules, type SourcingRules } from "@/shared/sourcingRules";
+import type { RfqEmail } from "@/domain/rfqEmail";
 import { DEFAULT_PACKAGING_COMPANY } from "@/domain/packaging";
-import { csvDocument } from "@/domain/export";
 import type { ActivityType } from "@/tracker/app/domain/types";
 import { AppError, conflict } from "./errors";
 import { dateOnly, itemDto, quoteDto, strings, supplierDto } from "./dto";
 import { audit, currentAccount, manager, notify, serializable, team, type Tx } from "./records";
 import {
   assertNumberFree,
+  renumberBoms,
   claimOpenBoms,
   linkAgreement,
   loadCatalog,
@@ -40,7 +43,8 @@ import {
 } from "./tracker/cards";
 import { removeCard } from "./tracker/ops";
 import { peopleAction } from "./people";
-import { poHistory } from "./dataSources";
+import { dataSources, erpSuppliers, poHistory } from "./dataSources";
+import { RULES } from "./workspace";
 import { isPlaceholder } from "@/domain/auditChecks";
 
 const text = (max = 200) => z.string().trim().max(max);
@@ -84,6 +88,7 @@ const itemFields = {
     .default("")
     .transform((value) => value.toUpperCase()),
   sourceType: z.enum(["MAKE", "BUY"]),
+  buyComponents: z.boolean().default(false),
   parentId: id.nullable().optional().default(null),
   quantity: units,
 };
@@ -175,6 +180,132 @@ function statusData(input: { statusVerifiedOn: string | null; exclusionCheckedOn
     statusVerifiedOn: input.statusVerifiedOn ? asDate(input.statusVerifiedOn) : null,
     exclusionCheckedOn: input.exclusionCheckedOn ? asDate(input.exclusionCheckedOn) : null,
   };
+}
+const email = z.string().trim().toLowerCase().email("Enter a valid email address.").max(254);
+const emails = z
+  .array(email)
+  .max(10)
+  .transform((value) => [...new Set(value)]);
+const contactFields = {
+  email: email.or(z.literal("")),
+  contactName: text(200),
+  extraEmails: emails,
+  ccEmails: emails,
+};
+const rulesSchema = z
+  .object({
+    company: text(120),
+    subject: required(300),
+    body: required(5000),
+    returnBySentence: required(300),
+    askReturnSentence: required(300),
+    returnDays: z.number().int().min(1).max(365),
+    validDays: z.number().int().min(1).max(730),
+    includeLastPo: z.boolean(),
+    longLead: z
+      .array(
+        z
+          .object({
+            id: required(60),
+            name: required(60),
+            commodityCodes: z.array(required(100)).max(50),
+            clauseWords: z.array(required(60)).max(50),
+            returnBy: z.enum(["weeks", "ask"]),
+            weeks: z.number().int().min(1).max(52),
+            notice: required(500),
+          })
+          .strict(),
+      )
+      .max(20),
+    recommendBy: z.array(z.enum(["PO_HISTORY", "COMMODITY"])).max(2),
+    stockSites: z
+      .array(
+        z
+          .object({
+            name: required(60),
+            url: z
+              .url({ protocol: /^https$/ })
+              .max(500)
+              .refine((value) => value.includes("{part}"), "A stock site address needs {part}."),
+          })
+          .strict(),
+      )
+      .max(10),
+    quoteMonths: z.number().int().min(0).max(120),
+  })
+  .strict();
+async function currentRules(tx: Tx): Promise<SourcingRules> {
+  const row = await tx.trackerRecord.findUnique({ where: { collection_id: RULES } });
+  return sourcingRules(row?.value);
+}
+
+/** Removes quotes past the keeping time that no BOM uses. What they said stays in the audit log. */
+async function removeOldQuotes(tx: Tx, user: User, months: number) {
+  if (!months) return 0;
+  const cutoff = new Date();
+  cutoff.setUTCMonth(cutoff.getUTCMonth() - months);
+  const rows = await tx.quote.findMany({
+    where: { receivedAt: { lt: cutoff }, selectedBy: { none: {} } },
+    include: { supplier: true },
+  });
+  const old = oldQuotes(rows.map(quoteDto), new Set(), months);
+  if (!old.length) return 0;
+  await tx.quote.deleteMany({ where: { id: { in: old.map((quote) => quote.id) } } });
+  await audit(tx, user, "OLD_QUOTES_REMOVED", "Quote", old[0]!.id, {
+    quotes: old.slice(0, 500).map((quote) => ({
+      quoteNumber: quote.quoteNumber,
+      partNumber: quote.partNumber,
+      supplier: rows.find((row) => row.id === quote.id)?.supplier.name,
+      validThrough: quote.validThrough,
+      savedAt: quote.evidenceReference,
+    })),
+  });
+  return old.length;
+}
+
+/** After a supplier goes on or off hold, BOMs priced with it need another look. */
+async function eligibilityChanged(
+  tx: Tx,
+  user: User,
+  supplier: { id: string; name: string },
+  eligibility: string,
+) {
+  const affected = await tx.bom.findMany({
+    where: { items: { some: { selectedQuote: { supplierId: supplier.id } } } },
+  });
+  for (const bom of affected) {
+    if (
+      (
+        await tx.bom.updateMany({
+          where: { id: bom.id, version: bom.version },
+          data: { version: { increment: 1 }, status: "SOURCING" },
+        })
+      ).count !== 1
+    )
+      throw conflict();
+    await tx.review.updateMany({
+      where: { bomId: bom.id, status: { in: ["PENDING", "PASSED"] } },
+      data: { status: "STALE" },
+    });
+    await refreshProposal(tx, user, bom.proposalId);
+    await notify(
+      tx,
+      [bom.assigneeId],
+      "Supplier eligibility changed",
+      `${supplier.name} is now ${eligibility}. Recheck selected pricing on ${bom.number} ${bom.name}.`,
+      bom.id,
+    );
+  }
+}
+
+/** A quoted line's role within its BOM: parts under a bought part aren't quoted on their own. */
+async function quotedLines(tx: Tx, bomIds: string[]) {
+  const lines = await tx.bomItem.findMany({
+    where: { bomId: { in: bomIds } },
+    select: { id: true, parentId: true, sourceType: true, buyComponents: true },
+  });
+  const roles = lineRoles(lines);
+  return new Set(lines.filter((line) => roles.get(line.id)!.role === "QUOTED").map((l) => l.id));
 }
 const statusOf = (supplier: {
   businessSize: string;
@@ -327,6 +458,13 @@ async function packagingCompany(tx: Tx, user: User) {
   });
   return company;
 }
+/** A proposal's BOMs share its number, so their names must differ. */
+async function assertBomName(tx: Tx, proposalId: string, name: string) {
+  const taken = await tx.bom.findFirst({
+    where: { proposalId, name: { equals: name, mode: "insensitive" } },
+  });
+  if (taken) throw new AppError(`This proposal already has a BOM named ${taken.name}.`);
+}
 async function assertCategory(tx: Tx, category: string) {
   const { categories } = await loadCatalog(tx, ["categories"]);
   if (!categories.some((value) => value.id === category))
@@ -340,7 +478,10 @@ async function bomPricing(tx: Tx, bomId: string) {
   ]);
   const quoteRows = quotes.map(quoteDto),
     supplierRows = suppliers.map(supplierDto);
-  const itemRows = items.map((item) => itemDto(item, items, quoteRows, supplierRows));
+  const roles = lineRoles(items);
+  const itemRows = items.map((item) =>
+    itemDto(item, items, quoteRows, supplierRows, undefined, undefined, roles),
+  );
   return {
     items,
     quoteRows,
@@ -548,6 +689,8 @@ async function execute(
       input,
     );
     // The owner hears about someone else's edit, not their own.
+    if (input.number && input.number !== proposal.number)
+      await renumberBoms(tx, proposal.id, proposal.number, input.number);
     await notify(
       tx,
       [proposal.ownerId === user.id ? null : proposal.ownerId],
@@ -568,7 +711,6 @@ async function execute(
     const { lines, pulledFrom, ...input } = z
       .object({
         proposalId: id,
-        number: required(120),
         name: required(200),
         quantity: units,
         // A BOM structure pulled from the ERP data mart: lines in order, each after its parent.
@@ -593,6 +735,7 @@ async function execute(
       throw new AppError("Only the proposal owner or a manager can add a BOM.", 403);
     if (lines.some((line, index) => line.parentIndex !== null && line.parentIndex >= index))
       throw new AppError("Each BOM line must come after the line it belongs to.");
+    await assertBomName(tx, proposal.id, input.name);
     const hierarchyError = validateHierarchy(
       lines.map((line, index) => ({
         id: `line-${index}`,
@@ -603,7 +746,12 @@ async function execute(
     );
     if (hierarchyError) throw new AppError(hierarchyError);
     const bom = await tx.bom.create({
-      data: { ...input, assigneeId: proposal.ownerId, lastEditedById: user.id },
+      data: {
+        ...input,
+        number: proposal.number,
+        assigneeId: proposal.ownerId,
+        lastEditedById: user.id,
+      },
     });
     const ids: string[] = [];
     for (const [index, { parentIndex, ...line }] of lines.entries()) {
@@ -632,15 +780,205 @@ async function execute(
       tx,
       [bom.assigneeId],
       "BOM assigned",
-      `${bom.number} was added to ${proposal.number} and assigned to you.`,
+      `${bom.name} was added to ${proposal.number} and assigned to you.`,
       bom.id,
     );
     return {
       ok: true,
-      message:
-        "BOM created. Quantities entered on its lines are total required quantities for this configuration.",
+      message: "BOM created.",
       data: { bomId: bom.id },
     };
+  }
+  if (action === "copyBom") {
+    const input = z
+      .object({ bomId: id, name: required(200) })
+      .strict()
+      .parse(payload);
+    const source = await tx.bom.findUnique({
+      where: { id: input.bomId },
+      include: { items: { orderBy: { position: "asc" } }, proposal: true },
+    });
+    if (!source) throw new AppError("BOM not found.", 404);
+    if (user.role !== "MANAGER" && ![source.assigneeId, source.proposal.ownerId].includes(user.id))
+      throw new AppError("Only the BOM owner, the proposal owner or a manager can copy it.", 403);
+    await assertBomName(tx, source.proposalId, input.name);
+    const bom = await tx.bom.create({
+      data: {
+        proposalId: source.proposalId,
+        number: source.number,
+        name: input.name,
+        quantity: source.quantity,
+        assigneeId: source.assigneeId,
+        lastEditedById: user.id,
+        status: source.items.length ? "SOURCING" : "DRAFT",
+        goalMethod: source.goalMethod,
+        sourceMethod: source.sourceMethod,
+      },
+    });
+    // Lines are copied parents first; a line whose parent isn't copied yet waits its turn.
+    const ids = new Map<string, string>();
+    let waiting = source.items;
+    while (waiting.length) {
+      const ready = waiting.filter((item) => !item.parentId || ids.has(item.parentId));
+      if (!ready.length) throw new AppError("This BOM's structure can't be copied.");
+      for (const { id: oldId, bomId: _bomId, parentId, qualityClauses, ...item } of ready) {
+        void _bomId;
+        const copy = await tx.bomItem.create({
+          data: {
+            ...item,
+            qualityClauses: strings(qualityClauses),
+            bomId: bom.id,
+            parentId: parentId ? ids.get(parentId)! : null,
+          },
+        });
+        ids.set(oldId, copy.id);
+      }
+      waiting = waiting.filter((item) => !ids.has(item.id));
+    }
+    await refreshProposal(tx, user, source.proposalId);
+    await audit(tx, user, "BOM_COPIED", "Bom", bom.id, undefined, {
+      copiedFrom: source.id,
+      copiedFromName: source.name,
+      name: input.name,
+      lines: source.items.length,
+    });
+    return {
+      ok: true,
+      message: `${input.name} copied from ${source.name}, which stays as it was.`,
+      data: { bomId: bom.id },
+    };
+  }
+  if (action === "removeBomItem") {
+    const input = z
+      .object({ bomId: id, itemId: id, expectedVersion: version })
+      .strict()
+      .parse(payload);
+    const bom = await guardBom(tx, user, input.bomId, input.expectedVersion);
+    const items = await tx.bomItem.findMany({ where: { bomId: bom.id } });
+    const line = items.find((item) => item.id === input.itemId);
+    if (!line) throw new AppError("The BOM line is not part of this BOM.", 404);
+    const going = new Set([line.id]);
+    for (let before = 0; before !== going.size; ) {
+      before = going.size;
+      for (const item of items) if (item.parentId && going.has(item.parentId)) going.add(item.id);
+    }
+    const ids = [...going];
+    await tx.rfqItemBom.deleteMany({ where: { bomItemId: { in: ids } } });
+    await tx.bomItem.updateMany({ where: { id: { in: ids } }, data: { parentId: null } });
+    await tx.bomItem.deleteMany({ where: { id: { in: ids } } });
+    await refreshProposal(tx, user, bom.proposalId);
+    await audit(tx, user, "BOM_LINE_REMOVED", "BomItem", line.id, {
+      bomId: bom.id,
+      lines: items
+        .filter((item) => going.has(item.id))
+        .map((item) => ({ partNumber: item.partNumber, quantity: item.quantity.toString() })),
+    });
+    return {
+      ok: true,
+      message:
+        ids.length > 1
+          ? `${line.partNumber} and the ${ids.length - 1} parts under it were removed.`
+          : `${line.partNumber} was removed.`,
+    };
+  }
+  if (action === "setMakeBuy") {
+    const input = z
+      .object({
+        bomId: id,
+        itemId: id,
+        expectedVersion: version,
+        sourceType: z.enum(["MAKE", "BUY"]),
+        buyComponents: z.boolean(),
+      })
+      .strict()
+      .parse(payload);
+    const bom = await guardBom(tx, user, input.bomId, input.expectedVersion);
+    const item = await tx.bomItem.findUnique({ where: { id: input.itemId } });
+    if (!item || item.bomId !== bom.id)
+      throw new AppError("The BOM line is not part of this BOM.", 404);
+    const next = { sourceType: input.sourceType, buyComponents: input.buyComponents };
+    await tx.bomItem.update({
+      where: { id: item.id },
+      data: {
+        ...next,
+        // A line that isn't quoted any more has no price of its own.
+        ...(input.sourceType === "MAKE" || input.buyComponents
+          ? { selectedQuoteId: null, selectionReason: "", sourcingBasis: "", exceptionsNote: "" }
+          : {}),
+      },
+    });
+    await refreshProposal(tx, user, bom.proposalId);
+    await audit(
+      tx,
+      user,
+      "BOM_LINE_MAKE_BUY_CHANGED",
+      "BomItem",
+      item.id,
+      { sourceType: item.sourceType, buyComponents: item.buyComponents },
+      next,
+    );
+    return {
+      ok: true,
+      message:
+        input.sourceType === "MAKE"
+          ? `${item.partNumber} is now Make.`
+          : input.buyComponents
+            ? `The parts of ${item.partNumber} will be quoted instead of it.`
+            : `${item.partNumber} will be bought whole.`,
+    };
+  }
+  if (action === "saveSourcingRules") {
+    if (user.role !== "MANAGER")
+      throw new AppError("Only a manager can change the shared RFQ and sourcing settings.", 403);
+    const input = rulesSchema.parse(payload);
+    const before = await currentRules(tx);
+    await tx.trackerRecord.upsert({
+      where: { collection_id: RULES },
+      create: { ...RULES, value: input },
+      update: { value: input },
+    });
+    await audit(
+      tx,
+      user,
+      "SOURCING_RULES_UPDATED",
+      "SourcingRules",
+      RULES.id,
+      before as unknown as Prisma.InputJsonValue,
+      input,
+    );
+    const removed = await removeOldQuotes(tx, user, input.quoteMonths);
+    return {
+      ok: true,
+      message: removed
+        ? `Saved. ${removed} old quote${removed === 1 ? " was" : "s were"} removed.`
+        : "Saved for the whole team.",
+    };
+  }
+  if (action === "updateSupplierContact") {
+    const input = z
+      .object({ supplierId: id, commodityCodes, ...contactFields })
+      .strict()
+      .parse(payload);
+    const { supplierId, ...next } = input;
+    const supplier = await tx.supplier.findUnique({ where: { id: supplierId } });
+    if (!supplier) throw new AppError("Supplier not found.", 404);
+    await tx.supplier.update({ where: { id: supplierId }, data: next });
+    await audit(
+      tx,
+      user,
+      "SUPPLIER_CONTACT_UPDATED",
+      "Supplier",
+      supplierId,
+      {
+        email: supplier.email,
+        contactName: supplier.contactName,
+        extraEmails: strings(supplier.extraEmails),
+        ccEmails: strings(supplier.ccEmails),
+        commodityCodes: strings(supplier.commodityCodes),
+      },
+      next,
+    );
+    return { ok: true, message: `${supplier.name} was saved.` };
   }
   if (action === "addBomItem" || action === "updateBomItem") {
     const input = (action === "addBomItem" ? itemSchema : itemSchema.extend({ itemId: id })).parse(
@@ -709,7 +1047,7 @@ async function execute(
         tx,
         [bom.assigneeId],
         "BOM content updated",
-        `${user.name} updated ${item.partNumber} on ${bom.number}. Previous reviews must be repeated.`,
+        `${user.name} updated ${item.partNumber} on ${bom.number} ${bom.name}. Previous reviews must be repeated.`,
         bom.id,
       );
     return {
@@ -783,7 +1121,7 @@ async function execute(
         tx,
         [assigneeId, bom.assigneeId],
         "BOM ownership updated",
-        `${bom.number} is now assigned to ${assignee.name}. ${reason}`,
+        `${bom.number} ${bom.name} is now assigned to ${assignee.name}. ${reason}`,
         bom.id,
       );
     } else {
@@ -833,7 +1171,8 @@ async function execute(
     const input = z
       .object({
         name: required(200),
-        email: z.string().trim().email().max(254),
+        ...z.object(contactFields).partial().shape,
+        email,
         commodityCodes,
         evidenceNote: text(4000).default(""),
         ...supplierStatus,
@@ -892,6 +1231,15 @@ async function execute(
           (supplier.exclusionCheckedOn && dateOnly(supplier.exclusionCheckedOn)))
     )
       throw conflict();
+    if (
+      supplier.erpId &&
+      dataSources().sources.some((row) => row.id === "suppliers" && row.mode !== "off") &&
+      (input.eligibility !== supplier.eligibility ||
+        (input.businessSize && input.businessSize !== supplier.businessSize))
+    )
+      throw new AppError(
+        "This supplier's size and hold status come from the ERP. Change them there.",
+      );
     // Fields left out keep their stored values: an older form can't erase a recorded exclusion.
     const before = statusOf(supplier);
     const { supplierId, expected: _expected, ...given } = input;
@@ -932,34 +1280,8 @@ async function execute(
         after,
         merged.statusSource,
       );
-    if (supplier.eligibility !== input.eligibility) {
-      const affected = await tx.bom.findMany({
-        where: { items: { some: { selectedQuote: { supplierId } } } },
-      });
-      for (const bom of affected) {
-        if (
-          (
-            await tx.bom.updateMany({
-              where: { id: bom.id, version: bom.version },
-              data: { version: { increment: 1 }, status: "SOURCING" },
-            })
-          ).count !== 1
-        )
-          throw conflict();
-        await tx.review.updateMany({
-          where: { bomId: bom.id, status: { in: ["PENDING", "PASSED"] } },
-          data: { status: "STALE" },
-        });
-        await refreshProposal(tx, user, bom.proposalId);
-        await notify(
-          tx,
-          [bom.assigneeId],
-          "Supplier eligibility changed",
-          `${supplier.name} is now ${input.eligibility}. Recheck selected pricing on ${bom.number}.`,
-          bom.id,
-        );
-      }
-    }
+    if (supplier.eligibility !== input.eligibility)
+      await eligibilityChanged(tx, user, supplier, input.eligibility);
     await audit(
       tx,
       user,
@@ -1620,10 +1942,11 @@ async function execute(
     await notify(
       tx,
       recipients,
-      "Pricing evidence available",
+      "New quote for your part",
       `${supplier.name} ${input.kind} ${input.quoteNumber} is available for ${input.partNumber}. Review quantity, validity, charges and eligibility before selecting it.`,
       quote.id,
     );
+    await removeOldQuotes(tx, user, (await currentRules(tx)).quoteMonths);
     return {
       ok: true,
       message:
@@ -1654,7 +1977,8 @@ async function execute(
       .strict()
       .parse(payload);
     const item = await tx.bomItem.findUnique({ where: { id: input.bomItemId } });
-    if (!item || item.sourceType !== "BUY") throw new AppError("Select a purchased BOM line.");
+    if (!item || !(await quotedLines(tx, [item.bomId])).has(item.id))
+      throw new AppError("Select a purchased BOM line.");
     const quote = await tx.quote.findUnique({
       where: { id: input.quoteId },
       include: { supplier: true },
@@ -1726,7 +2050,7 @@ async function execute(
         tx,
         [bom.assigneeId],
         "BOM source updated",
-        `${user.name} selected pricing for ${item.partNumber} on ${bom.number}. Previous reviews must be repeated.`,
+        `${user.name} selected pricing for ${item.partNumber} on ${bom.number} ${bom.name}. Previous reviews must be repeated.`,
         bom.id,
       );
     return {
@@ -1747,6 +2071,7 @@ async function execute(
         quantitiesByItem: z.record(z.string(), z.array(units).max(20)).optional(),
         responseDueDate: date,
         requestedValidThrough: date,
+        askReturnDate: z.boolean().default(false),
       })
       .strict()
       .parse(payload);
@@ -1760,9 +2085,10 @@ async function execute(
       where: { id: { in: selectedIds } },
       include: { bom: { include: { proposal: true } } },
     });
+    const quoted = await quotedLines(tx, [...new Set(items.map((item) => item.bomId))]);
     if (
       items.length !== selectedIds.length ||
-      items.some((item) => item.sourceType !== "BUY" || item.bom.status === "COMPLETE")
+      items.some((item) => !quoted.has(item.id) || item.bom.status === "COMPLETE")
     )
       throw new AppError("Choose purchased lines from live BOMs only.");
     const supplierIds = [
@@ -1808,7 +2134,8 @@ async function execute(
           links.length ||
           quantities.length !== strings(existing.quantities).length ||
           dateOnly(existing.rfq.requestedValidThrough) < input.requestedValidThrough ||
-          dateOnly(existing.rfq.responseDueDate) !== input.responseDueDate;
+          dateOnly(existing.rfq.responseDueDate) !== input.responseDueDate ||
+          existing.rfq.askReturnDate !== input.askReturnDate;
         if (changed) {
           if (
             (
@@ -1817,6 +2144,7 @@ async function execute(
                 data: {
                   version: { increment: 1 },
                   status: "DRAFT",
+                  askReturnDate: input.askReturnDate,
                   responseDueDate: asDate(input.responseDueDate),
                   requestedValidThrough: asDate(
                     input.requestedValidThrough > dateOnly(existing.rfq.requestedValidThrough)
@@ -1850,7 +2178,7 @@ async function execute(
                 .map((item) => item.bom.assigneeId),
             ],
             "Shared RFQ updated",
-            `${group.partNumber} now includes quantities ${quantities.join(", ")}. Review and re-export the RFQ package; no supplier was contacted automatically.`,
+            `${group.partNumber} now includes quantities ${quantities.join(", ")}. Open its emails again to send the change.`,
             existing.rfqId,
           );
         } else
@@ -1866,6 +2194,7 @@ async function execute(
               createdById: user.id,
               responseDueDate: asDate(input.responseDueDate),
               requestedValidThrough: asDate(input.requestedValidThrough),
+              askReturnDate: input.askReturnDate,
             },
           });
           freshId = rfq.id;
@@ -1888,13 +2217,12 @@ async function execute(
     }
     return {
       ok: true,
-      message:
-        "RFQ draft prepared. Matching requests were reused without adding quantity alternatives together. Export and send through your approved channel; nothing was sent externally.",
+      message: "RFQ saved.",
       data: { rfqId: [...touched][0], rfqIds: [...touched] },
     };
   }
   if (action === "exportRfq") {
-    const input = z.object({ rfqId: id, expectedVersion: version }).strict().parse(payload);
+    const input = z.object({ rfqId: id }).strict().parse(payload);
     const rfq = await tx.rfq.findUnique({
       where: { id: input.rfqId },
       include: {
@@ -1918,106 +2246,78 @@ async function execute(
       );
     if (!rfq.items.length) throw new AppError("The RFQ has no lines.");
     if (dateOnly(rfq.responseDueDate) < dateOnly(new Date()))
+      throw new AppError("This RFQ's return date has passed. Make the RFQ again with a new date.");
+    const noEmail = suppliers.filter(
+      (supplier) => !supplier.email && !strings(supplier.extraEmails).length,
+    );
+    if (noEmail.length)
       throw new AppError(
-        "The response due date has passed. Prepare the request with updated dates before exporting.",
+        `Add an email address for ${noEmail.map((supplier) => supplier.name).join(", ")} on Suppliers first.`,
       );
-    const files = suppliers.map((supplier) => {
-      const rows: unknown[][] = [
-        [
-          "RFQ",
-          "Supplier",
-          "Supplier email",
-          "Part number",
-          "Revision",
-          "Manufacturer",
-          "Manufacturer part number",
-          "Quality requirements",
-          "Quantity alternatives — NOT additive",
-          "Associated proposal",
-          "Associated BOM",
-          "Required quantity for BOM",
-          "Response due",
-          "Requested valid through",
-        ],
-      ];
-      for (const item of rfq.items.filter((value) =>
-        strings(value.supplierIds).includes(supplier.id),
-      )) {
-        for (const link of item.bomItems) {
-          const component = link.bomItem;
-          // Revalidate immutable requirement/audience snapshots against current demand.
+    const quoted = await quotedLines(tx, [
+      ...new Set(rfq.items.flatMap((item) => item.bomItems.map((link) => link.bomItem.bomId))),
+    ]);
+    const messages: (RfqEmail & { supplierId: string })[] = suppliers.map((supplier) => {
+      const items = rfq.items.filter((item) => strings(item.supplierIds).includes(supplier.id));
+      const links = items.flatMap((item) => item.bomItems);
+      for (const item of items)
+        for (const { bomItem: line } of item.bomItems)
+          // The RFQ is a snapshot, so check it against today's BOM before it goes out.
           if (
-            requirementKey({ ...component, qualityClauses: strings(component.qualityClauses) }) !==
-            requirementKey({ ...item, qualityClauses: strings(item.qualityClauses) })
+            requirementKey({ ...line, qualityClauses: strings(line.qualityClauses) }) !==
+              requirementKey({ ...item, qualityClauses: strings(item.qualityClauses) }) ||
+            !strings(item.quantities).includes(line.quantity.toString()) ||
+            !quoted.has(line.id) ||
+            line.bom.status === "COMPLETE"
           )
             throw new AppError(
-              "An associated BOM line changed revision or quality requirements. Prepare a new RFQ before exporting.",
+              `${line.partNumber} changed on its BOM since this RFQ was made. Make the RFQ again.`,
             );
-          if (
-            !strings(item.quantities).includes(component.quantity.toString()) ||
-            component.sourceType !== "BUY" ||
-            component.bom.status === "COMPLETE"
-          )
-            throw new AppError(
-              "An associated demand changed quantity, became Make, or is complete. Prepare a current RFQ before exporting.",
-            );
-          rows.push([
-            rfq.number,
-            supplier.name,
-            supplier.email,
-            item.partNumber,
-            item.revision,
-            component.manufacturer,
-            component.manufacturerPartNumber,
-            strings(item.qualityClauses).join("; "),
-            strings(item.quantities).join(" | "),
-            component.bom.proposal.number,
-            component.bom.number,
-            component.quantity.toString(),
-            dateOnly(rfq.responseDueDate),
-            dateOnly(rfq.requestedValidThrough),
-          ]);
-        }
-      }
       return {
         supplierId: supplier.id,
-        filename: `${rfq.number}-${supplier.name.replace(/[^a-z0-9-]/gi, "_").slice(0, 80)}.csv`,
-        mimeType: "text/csv;charset=utf-8",
-        content: csvDocument(rows),
+        rfqNumber: rfq.number,
+        proposals: [...new Set(links.map((link) => link.bomItem.bom.proposal.number))],
+        supplier: supplier.name,
+        to: [supplier.email, ...strings(supplier.extraEmails)].filter(Boolean),
+        cc: strings(supplier.ccEmails),
+        returnDate: dateOnly(rfq.responseDueDate),
+        askReturnDate: rfq.askReturnDate,
+        validUntil: dateOnly(rfq.requestedValidThrough),
+        lines: items
+          .filter((item) => item.bomItems.length)
+          .map((item) => {
+            const line = item.bomItems[0]!.bomItem;
+            return {
+              partNumber: item.partNumber,
+              description: line.description,
+              quantities: strings(item.quantities),
+              manufacturerPartNumber: line.manufacturerPartNumber,
+              commodityCode: line.commodityCode,
+              qualityClauses: strings(item.qualityClauses),
+              // Filled in by the browser from PO history, when the analyst includes it.
+              lastPo: "",
+            };
+          }),
       };
     });
-    if (
-      (
-        await tx.rfq.updateMany({
-          where: { id: rfq.id, version: input.expectedVersion },
-          data: { status: "EXPORTED", version: { increment: 1 } },
-        })
-      ).count !== 1
-    )
-      throw conflict();
+    await tx.rfq.update({
+      where: { id: rfq.id },
+      data: { status: "EXPORTED", version: { increment: 1 } },
+    });
     await audit(
       tx,
       user,
-      "RFQ_EXPORTED_NOT_SENT",
+      "RFQ_EMAILS_DRAFTED",
       "Rfq",
       rfq.id,
       { version: rfq.version },
       {
         supplierIds,
-        files: files.map((file) => ({
-          filename: file.filename,
-          supplierId: file.supplierId,
-          sha256: createHash("sha256").update(file.content).digest("hex"),
-        })),
+        sha256: createHash("sha256").update(JSON.stringify(messages)).digest("hex"),
       },
-      "Recipient-specific export only. No delivery is implied.",
+      "Email drafts only. The analyst sends them from Outlook.",
     );
-    return {
-      ok: true,
-      message:
-        "Recipient-specific files prepared. Export does not mean the supplier received the RFQ.",
-      data: { files, ...files[0] },
-    };
+    return { ok: true, message: "RFQ emails drafted.", data: { emails: messages } };
   }
   if (action === "requestReview") {
     const input = z.object({ bomId: id, expectedVersion: version }).strict().parse(payload);
@@ -2037,7 +2337,7 @@ async function execute(
       tx,
       (await team(tx)).filter((member) => member !== bom.assigneeId),
       "Peer review requested",
-      `${bom.number} is fully priced and ready for an independent review.`,
+      `${bom.number} ${bom.name} is fully priced and ready for an independent review.`,
       bom.id,
     );
     return { ok: true, message: "Independent review requested.", data: { reviewId: review.id } };
@@ -2121,7 +2421,7 @@ async function execute(
       input.decision === "PASS"
         ? "PASSED REVIEW! Ready for manager completion"
         : "BOM returned for correction",
-      `${bom.number}: ${input.notes || "Independent review passed."}`,
+      `${bom.number} ${bom.name}: ${input.notes || "Independent review passed."}`,
       bom.id,
     );
     return {
@@ -2178,7 +2478,7 @@ async function execute(
       tx,
       [bom.assigneeId],
       "BOM completed",
-      `${bom.number} is complete following independent review and manager approval.`,
+      `${bom.number} ${bom.name} is complete following independent review and manager approval.`,
       bom.id,
     );
     return {
@@ -2211,7 +2511,101 @@ export async function performAction(
   if (!user.active || !["ANALYST", "MANAGER"].includes(user.role))
     throw new AppError("An active B&P account is required.", 403);
   if (action === "usePoPrice") return applyPoPrice(user, payload);
+  if (action === "syncSuppliers") return syncSuppliers(user);
+  // A hold set in the ERP since the last look must stop an RFQ, so look again first.
+  const live = dataSources().sources.find((row) => row.id === "suppliers")!.mode === "connected";
+  if (live && (action === "prepareRfq" || action === "exportRfq")) await syncSuppliers(user);
+  if (action === "createSupplier") {
+    const created = await serializable(async (tx) =>
+      execute(tx, await currentAccount(tx, user), action, payload),
+    );
+    // Size, status and hold come from the ERP when it knows the supplier. If it doesn't answer,
+    // the supplier is still added and the next refresh fills them in.
+    const supplierId = String(created.data?.supplierId);
+    const matched = await syncSuppliers(user, supplierId).catch(() => null);
+    return matched?.data?.matched
+      ? { ...created, message: "Supplier added, with its size and status from the ERP." }
+      : created;
+  }
   return serializable(async (tx) => execute(tx, await currentAccount(tx, user), action, payload));
+}
+
+/**
+ * Brings suppliers' size, status and hold in from the ERP. Suppliers are matched by ERP number,
+ * then by name. Contacts, and suppliers the ERP doesn't have, are left alone.
+ */
+async function syncSuppliers(user: User, only?: string): Promise<ActionResult> {
+  const { source, suppliers: rows } = await erpSuppliers();
+  if (source.mode === "off")
+    throw new AppError("Supplier data isn't connected. See Configuration, Data Sources.");
+  const byId = new Map(rows.map((row) => [row.supplierId, row]));
+  const byName = new Map(rows.map((row) => [row.name.trim().toUpperCase(), row]));
+  return serializable(async (tx) => {
+    const account = await currentAccount(tx, user);
+    const suppliers = await tx.supplier.findMany(only ? { where: { id: only } } : undefined);
+    const now = new Date();
+    let changed = 0;
+    const matched: string[] = [];
+    for (const supplier of suppliers) {
+      const row = byId.get(supplier.erpId) ?? byName.get(supplier.name.trim().toUpperCase());
+      if (!row) continue;
+      matched.push(supplier.id);
+      // An exclusion recorded here still blocks a supplier the ERP calls okay.
+      const eligibility =
+        row.status === "HOLD" || supplier.exclusionResult === "ACTIVE_EXCLUSION"
+          ? ("ON_HOLD" as const)
+          : ("ELIGIBLE" as const);
+      const known = row.businessSize !== "UNKNOWN";
+      const next = {
+        erpId: row.supplierId,
+        eligibility,
+        holdReason: row.status === "HOLD" ? row.holdReason : "",
+        businessSize: known ? row.businessSize : supplier.businessSize,
+        socioeconomic: known
+          ? SOCIOECONOMIC.filter((status) => row.socioeconomic.includes(status)).sort()
+          : strings(supplier.socioeconomic),
+        commodityCodes: [
+          ...new Set([
+            ...strings(supplier.commodityCodes),
+            ...(row.commodityCodes ?? []).map((code) => code.toUpperCase()),
+          ]),
+        ].sort(),
+        email: supplier.email || row.email || "",
+      };
+      const before = {
+        erpId: supplier.erpId,
+        eligibility: supplier.eligibility,
+        holdReason: supplier.holdReason,
+        businessSize: supplier.businessSize,
+        socioeconomic: strings(supplier.socioeconomic),
+        commodityCodes: strings(supplier.commodityCodes),
+        email: supplier.email,
+      };
+      if (JSON.stringify(before) === JSON.stringify(next)) continue;
+      changed++;
+      await tx.supplier.update({ where: { id: supplier.id }, data: next });
+      if (supplier.eligibility !== eligibility)
+        await eligibilityChanged(tx, account, supplier, eligibility);
+      await audit(tx, account, "SUPPLIER_ERP_UPDATE", "Supplier", supplier.id, before, next);
+    }
+    await tx.supplier.updateMany({
+      where: { id: { in: matched } },
+      data: {
+        erpSyncedAt: now,
+        statusSource: source.label,
+        statusVerifiedOn: asDate(dateOnly(now)),
+      },
+    });
+    if (!changed && matched.length && !only)
+      await audit(tx, account, "SUPPLIERS_CHECKED", "Supplier", matched[0]!, undefined, {
+        matched: matched.length,
+      });
+    return {
+      ok: true,
+      message: `${matched.length} of ${suppliers.length} suppliers matched in the ${source.label}; ${changed} changed.`,
+      data: { matched: matched.length, changed },
+    };
+  });
 }
 
 /**
@@ -2238,7 +2632,8 @@ async function applyPoPrice(user: User, payload: unknown): Promise<ActionResult>
   return serializable(async (tx) => {
     const account = await currentAccount(tx, user);
     const item = await tx.bomItem.findUnique({ where: { id: input.bomItemId } });
-    if (!item || item.sourceType !== "BUY") throw new AppError("Select a purchased BOM line.");
+    if (!item || !(await quotedLines(tx, [item.bomId])).has(item.id))
+      throw new AppError("Select a purchased BOM line.");
     if (item.partNumber.toUpperCase() !== input.partNumber.toUpperCase())
       throw new AppError("That PO is for a different part.");
     const reference = `PO ${po.poNumber}${po.poLine ? `-${po.poLine}` : ""}`;

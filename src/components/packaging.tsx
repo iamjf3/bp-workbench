@@ -60,7 +60,7 @@ const day = (offset: number) =>
   new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 const quantityText = (line: PackagingLine) =>
   line.quantities.map(
-    (entry) => `${entry.bomNumber}: ${Number(entry.quantity).toLocaleString("en-US")}`,
+    (entry) => `${entry.bomName}: ${Number(entry.quantity).toLocaleString("en-US")}`,
   );
 
 type Props = { data: Workspace; act: Act; proposal: Proposal };
@@ -156,7 +156,7 @@ export function PackagingPanel({ data, act, proposal }: Props) {
           line.partNumber,
           line.revision,
           line.description,
-          `${entry.bomNumber} ${entry.bomName}`.trim(),
+          entry.bomName,
           entry.quantity,
           request.basis === "PART_NUMBER_ONLY"
             ? "Part number only: please quote from your history for this part"
@@ -445,7 +445,7 @@ export function PackagingPanel({ data, act, proposal }: Props) {
                 <strong>Packaging total by configuration</strong>
                 {totals.map((row) => (
                   <span key={row.bomId}>
-                    {row.bomNumber}
+                    {row.bomName}
                     {row.bomName ? ` · ${row.bomName}` : ""}:{" "}
                     <strong>
                       {row.cents.size
@@ -886,7 +886,7 @@ function PackagingPriceDialog({
               label={`Unit price at ${Number(quantity).toLocaleString("en-US")}`}
               hint={line.quantities
                 .filter((entry) => entry.quantity === quantity)
-                .map((entry) => entry.bomNumber)
+                .map((entry) => entry.bomName)
                 .join(", ")}
             >
               <input

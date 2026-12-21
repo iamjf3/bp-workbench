@@ -1,4 +1,4 @@
-# Proposal Workbench
+# B&P Workbench
 
 This is an independent Bids & Proposals application, not the parent demonstration. It carries
 the author's own JF Concept mark (`public/brand/jf-concept-mark.png`, also used by the tracker);

@@ -1,3 +1,4 @@
+import { bomLabel, isQuoted } from "./procurement";
 import type { AuditSnapshot } from "../shared/audit";
 import type { BomItem, Quote, Supplier } from "../shared/contracts";
 import { quoteCost, requirementKey, undatedPrice } from "./commercial";
@@ -213,13 +214,13 @@ export function runAuditChecks(
 
   for (const bom of snapshot.boms) {
     const atBom = { tab: "work", bomId: bom.id } satisfies FixTarget;
-    const onBom = { bom: bom.number, entityType: "Bom" as const, entityId: bom.id, fix: atBom };
+    const onBom = { bom: bomLabel(bom), entityType: "Bom" as const, entityId: bom.id, fix: atBom };
     if (!bom.items.length)
       add({
         check: "A02",
         severity: "blocker",
         area: "BOM and cost buildup",
-        message: `${bom.number} has no lines.`,
+        message: `${bomLabel(bom)} has no lines.`,
         basis: BASIS.est,
         ...onBom,
         fix: { ...atBom, dialog: "item" },
@@ -229,7 +230,7 @@ export function runAuditChecks(
         check: "A09",
         severity: "blocker",
         area: "BOM and cost buildup",
-        message: `${bom.number} mixes currencies, so it has no reliable total.`,
+        message: `${bomLabel(bom)} mixes currencies, so it has no reliable total.`,
         basis: `${BASIS.est}; ${BASIS.adeq}`,
         ...onBom,
       });
@@ -244,7 +245,7 @@ export function runAuditChecks(
         check: "R01",
         severity: "blocker",
         area: "Reviews and approvals",
-        message: `No independent review has passed version ${bom.version} of ${bom.number}.`,
+        message: `No independent review has passed version ${bom.version} of ${bomLabel(bom)}.`,
         basis: BASIS.est,
         ...onBom,
         fix: { ...atBom, anchor: "review" },
@@ -258,7 +259,7 @@ export function runAuditChecks(
           check: "R02",
           severity: "blocker",
           area: "Reviews and approvals",
-          message: `The review of ${bom.number} was done by the person who prepared it.`,
+          message: `The review of ${bomLabel(bom)} was done by the person who prepared it.`,
           basis: BASIS.est,
           ...onBom,
           fix: { ...atBom, tab: "reviews" },
@@ -268,7 +269,7 @@ export function runAuditChecks(
         check: "R04",
         severity: "warning",
         area: "Reviews and approvals",
-        message: `${bom.number} has not been completed by a manager.`,
+        message: `${bomLabel(bom)} has not been completed by a manager.`,
         basis: BASIS.est,
         ...onBom,
         fix: { ...atBom, anchor: "review" },
@@ -292,7 +293,7 @@ export function runAuditChecks(
           check: `B-${issue.code}`,
           severity: issue.level === "blocker" && planApplies ? "blocker" : "warning",
           area: "Small business plan",
-          message: `${bom.number}: ${issue.message}`,
+          message: `${bomLabel(bom)}: ${issue.message}`,
           basis: BASIS.sbp,
           ...onBom,
           fix: issue.itemIds?.length
@@ -305,12 +306,12 @@ export function runAuditChecks(
     // One-time charges counted on every line that uses the same quote.
     const uses = new Map<string, number>();
     for (const item of bom.items)
-      if (item.sourceType === "BUY" && item.selectedQuoteId)
+      if (isQuoted(item) && item.selectedQuoteId)
         uses.set(item.selectedQuoteId, (uses.get(item.selectedQuoteId) ?? 0) + 1);
 
     for (const item of bom.items) {
       const onLine = {
-        bom: bom.number,
+        bom: bomLabel(bom),
         line: bom.positions[item.id],
         part: `${item.partNumber} rev ${item.revision}`,
         entityType: "BomItem" as const,
@@ -318,8 +319,8 @@ export function runAuditChecks(
         fix: { ...atBom, itemId: item.id, dialog: "compare" } satisfies FixTarget,
       };
       const editLine = { ...onLine.fix, dialog: "item" } satisfies FixTarget;
-      if (item.sourceType === "MAKE") {
-        if (item.selectedQuoteId)
+      if (!isQuoted(item)) {
+        if (item.sourceType === "MAKE" && item.selectedQuoteId)
           add({
             check: "A06",
             // Make lines aren't priced from quotes, so the total leaves it out.

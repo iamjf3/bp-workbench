@@ -1,6 +1,8 @@
 import type { User } from "@prisma/client";
 import { performAction } from "@/server/actions";
 import { db } from "@/server/db";
+import { demoBom } from "@/server/demoCatalog";
+import { pulledLines } from "@/domain/pulledBom";
 import { audit, serializable } from "@/server/records";
 import { loadCard, loadCatalog, type LoadedCard } from "@/server/tracker/cards";
 import { saveTracker } from "@/server/tracker/ops";
@@ -9,7 +11,7 @@ import { computeComplexity, snapshotFrom } from "@/tracker/app/domain/scoring";
 import type { ActivityType, Proposal as Card } from "@/tracker/app/domain/types";
 
 /**
- * Adds made-up work so people can try the workbench: ten proposals in different states for
+ * Adds made-up work so people can try the workbench: eleven proposals in different states for
  * different customers, ten suppliers of different sizes and statuses, quotes, agreement and
  * historical prices, pack pricing, an RFQ, packaging requests, a review waiting and a finished BOM.
  * Every name, number and price is invented, and it all goes in through the app's own actions, so
@@ -27,7 +29,9 @@ import type { ActivityType, Proposal as Card } from "@/tracker/app/domain/types"
 const PROPOSAL_PREFIX = "DEMO-";
 const SUPPLIER_PREFIX = "Demo ";
 /** Action items this script adds: id and title both carry the mark. */
-const TASK_PREFIX = "demo-task-";
+const TASK_PREFIX = "task-demo-";
+/** Earlier runs used ids the tracker could not open. */
+const OLD_TASK_PREFIX = "demo-task-";
 const TASK_TITLE = "Demo: ";
 
 const day = (offset: number) =>
@@ -98,7 +102,7 @@ async function removeDemo(manager: User) {
       .filter((record) => {
         const title = (record.value as { title?: unknown } | null)?.title;
         return (
-          record.id.startsWith(TASK_PREFIX) &&
+          (record.id.startsWith(TASK_PREFIX) || record.id.startsWith(OLD_TASK_PREFIX)) &&
           typeof title === "string" &&
           title.startsWith(TASK_TITLE)
         );
@@ -213,6 +217,8 @@ type SupplierSpec = {
   socioeconomic: string[];
   naics: string;
   strategy: "GROW" | "MAINTAIN" | "EXIT";
+  /** Who to ask for, whether there's a second address, and whether someone is copied. */
+  contact: [string, boolean, boolean];
   eligibility: Status;
   /** Days since the exclusion check, when older than usual. */
   excludedCheckAge?: number;
@@ -226,6 +232,7 @@ const SUPPLIERS = {
     socioeconomic: ["SDVOSB", "VOSB"],
     naics: "335929",
     strategy: "GROW",
+    contact: ["Dana Whitlock", true, true],
     eligibility: "ELIGIBLE",
   },
   machining: {
@@ -236,6 +243,7 @@ const SUPPLIERS = {
     socioeconomic: ["WOSB"],
     naics: "332710",
     strategy: "GROW",
+    contact: ["Marcus Oyelaran", false, true],
     eligibility: "ELIGIBLE",
   },
   fasteners: {
@@ -246,16 +254,18 @@ const SUPPLIERS = {
     socioeconomic: [],
     naics: "423710",
     strategy: "MAINTAIN",
+    contact: ["Priya Raman", false, false],
     eligibility: "ELIGIBLE",
   },
   boards: {
     name: "Demo Coppervale Circuits",
     prefix: "CVC",
-    codes: ["PCB"],
+    codes: ["CCA"],
     size: "SMALL",
     socioeconomic: ["HUBZONE"],
     naics: "334418",
     strategy: "GROW",
+    contact: ["Tom Castellano", true, false],
     eligibility: "ELIGIBLE",
     // Over a year old, so its audit shows a note to check again before award.
     excludedCheckAge: 400,
@@ -268,6 +278,7 @@ const SUPPLIERS = {
     socioeconomic: [],
     naics: "334417",
     strategy: "MAINTAIN",
+    contact: ["Helen Brandt", false, true],
     eligibility: "ELIGIBLE",
   },
   enclosures: {
@@ -278,16 +289,18 @@ const SUPPLIERS = {
     socioeconomic: ["SDB"],
     naics: "332322",
     strategy: "GROW",
+    contact: ["Luis Ferreira", false, false],
     eligibility: "ELIGIBLE",
   },
   electronics: {
     name: "Demo Pinecrest Electronics Distribution",
     prefix: "PED",
-    codes: ["ELEC", "CONN", "PCB"],
+    codes: ["ELEC", "CONN", "CCA"],
     size: "OTHER_THAN_SMALL",
     socioeconomic: [],
     naics: "423690",
     strategy: "MAINTAIN",
+    contact: ["Joanne Kim", true, true],
     eligibility: "ELIGIBLE",
   },
   packaging: {
@@ -298,6 +311,7 @@ const SUPPLIERS = {
     socioeconomic: ["VOSB"],
     naics: "488991",
     strategy: "MAINTAIN",
+    contact: ["Walt Jensen", false, false],
     eligibility: "ELIGIBLE",
   },
   seals: {
@@ -308,6 +322,7 @@ const SUPPLIERS = {
     socioeconomic: ["ANC"],
     naics: "339991",
     strategy: "EXIT",
+    contact: ["Rosa Delgado", false, false],
     eligibility: "ON_HOLD",
   },
   plastics: {
@@ -318,6 +333,7 @@ const SUPPLIERS = {
     socioeconomic: [],
     naics: "",
     strategy: "MAINTAIN",
+    contact: ["Ben Achterberg", false, false],
     eligibility: "NOT_VERIFIED",
   },
 } satisfies Record<string, SupplierSpec>;
@@ -444,6 +460,9 @@ async function build({
         name: spec.name,
         email: `${spec.prefix.toLowerCase()}-sales@example.invalid`,
         commodityCodes: spec.codes,
+        contactName: spec.contact[0],
+        extraEmails: spec.contact[1] ? [`${spec.prefix.toLowerCase()}-quotes@example.invalid`] : [],
+        ccEmails: spec.contact[2] ? [`${spec.prefix.toLowerCase()}-manager@example.invalid`] : [],
         evidenceNote: "Demo supplier. Invented for trying the workbench.",
         businessSize: spec.size,
         socioeconomic: spec.socioeconomic,
@@ -515,8 +534,8 @@ async function build({
       "proposalId",
     );
   };
-  const bom = async (user: User, proposalId: string, number: string, name: string, qty: string) =>
-    idOf(user, "createBom", { proposalId, number, name, quantity: qty }, "bomId");
+  const bom = async (user: User, proposalId: string, name: string, qty: string) =>
+    idOf(user, "createBom", { proposalId, name, quantity: qty }, "bomId");
   const line = async (
     user: User,
     bomId: string,
@@ -600,7 +619,7 @@ async function build({
           ? "Demo: earlier purchase order. No supplier document exists."
           : kind === "ESTIMATE"
             ? (spec.basedOn ?? "Demo: scaled from a similar part's last price.")
-            : "Demo quote. No supplier document exists.",
+            : "Demo: no document.",
       ...(kind === "HISTORICAL" || kind === "ESTIMATE"
         ? {}
         : { issuedDate: day(-received - 2), supplierReceivedOn: day(-received) }),
@@ -683,7 +702,7 @@ async function build({
     },
   });
   await score(p1, [3, 2, 4, 3, 2]);
-  const b1 = await bom(a0, p1, "DEMO-1001-B1", "Brake harness, lot 1", "36");
+  const b1 = await bom(a0, p1, "Base", "36");
   const b1Lines = {
     harness: await line(a0, b1, {
       part: "DEMO-H2210-04",
@@ -838,8 +857,8 @@ async function build({
     extra: { solicitationReference: "DEMO-RFQ-5520" },
   });
   await score(p2, [4, 3, 3, 4, 2]);
-  const b2a = await bom(a1, p2, "DEMO-1002-B1", "Display cables, 12 consoles", "12");
-  const b2b = await bom(a1, p2, "DEMO-1002-B2", "Display cables, 48 consoles", "48");
+  const b2a = await bom(a1, p2, "Base", "12");
+  const b2b = await bom(a1, p2, "Option 1", "48");
   const cableTiers = await quote({
     supplier: "cable",
     part: "DEMO-H4471-02",
@@ -922,7 +941,7 @@ async function build({
     type: "repairs",
   });
   await score(p3, [2, 4, 3, 2, 3]);
-  const b3 = await bom(a2, p3, "DEMO-1003-B1", "Enclosure, lot 1", "25");
+  const b3 = await bom(a2, p3, "Base", "25");
   const housing = await line(a2, b3, {
     part: "DEMO-E5520-01",
     description: "Enclosure housing, machined aluminum",
@@ -935,7 +954,7 @@ async function build({
   const board = await line(a2, b3, {
     part: "DEMO-P7310-C",
     description: "Sensor interface board, 6-layer",
-    code: "PCB",
+    code: "CCA",
     qty: "25",
     clauses: AERO,
     maker: "boards",
@@ -1020,7 +1039,7 @@ async function build({
     extra: { packagingRequired: true },
   });
   await score(p4, [1, 2, 2, 1, 3]);
-  const b4 = await bom(a0, p4, "DEMO-1004-B1", "Antenna spares kit", "60");
+  const b4 = await bom(a0, p4, "Base", "60");
   const antenna = await line(a0, b4, {
     part: "DEMO-N6620",
     description: "Antenna base, coaxial, ruggedized",
@@ -1141,7 +1160,7 @@ async function build({
     extra: { bidType: "SOLE_SOURCE" },
   });
   await score(p6, [5, 4, 4, 5, 3]);
-  const b6 = await bom(a1, p6, "DEMO-1006-B1", "Junction box, repair lot", "8");
+  const b6 = await bom(a1, p6, "Base", "8");
   const box = await line(a1, b6, {
     part: "DEMO-J8810-A",
     description: "Pressure-rated junction box, titanium",
@@ -1185,11 +1204,11 @@ async function build({
     extra: { solicitationReference: "DEMO-RFP-7034", pricingAsOf: day(-1) },
   });
   await score(p7, [4, 5, 3, 4, 4]);
-  const b7 = await bom(a2, p7, "DEMO-1007-B1", "Power board, flight lot", "10");
+  const b7 = await bom(a2, p7, "Base", "10");
   const powerBoard = await line(a2, b7, {
     part: "DEMO-P9050-F",
     description: "Power distribution board assembly, flight",
-    code: "PCB",
+    code: "CCA",
     qty: "10",
     clauses: SPACE,
     maker: "boards",
@@ -1267,7 +1286,7 @@ async function build({
     kickoff: 0,
     type: "spares",
   });
-  const b8 = await bom(a0, p8, "DEMO-1008-B1", "Bracket set", "150");
+  const b8 = await bom(a0, p8, "Base", "150");
   const kit = await line(a0, b8, {
     part: "DEMO-B8100",
     description: "Bracket set kitting (in house)",
@@ -1331,7 +1350,7 @@ async function build({
     extra: { packagingRequired: true },
   });
   await score(p9, [2, 1, 2, 2, 1]);
-  const b9 = await bom(a1, p9, "DEMO-1009-B1", "Fastener kit", "40");
+  const b9 = await bom(a1, p9, "Base", "40");
   const bolt = await line(a1, b9, {
     part: "DEMO-F2501-16",
     description: "Hex bolt, 5/16-18 x 1, cadmium plated",
@@ -1415,7 +1434,7 @@ async function build({
     type: "production",
   });
   await score(p10, [3, 3, 2, 3, 4]);
-  const b10 = await bom(manager, p10, "DEMO-1010-B1", "Telemetry cables", "20");
+  const b10 = await bom(manager, p10, "Base", "20");
   await line(manager, b10, {
     part: "DEMO-H1010-30",
     description: "Armored telemetry cable, 30 m",
@@ -1449,6 +1468,26 @@ async function build({
     lead: 35,
   });
 
+  /* A whole BOM pulled from the ERP, with a Buy inside a Buy and codes that need a decision. */
+  const pulledPart = demoBom("DEMO-A4300", "")!;
+  const p23 = await proposal(a0, "DEMO-1023", {
+    name: "Valve actuator assembly, spares",
+    customer: "Gullhaven Rotorcraft",
+    contract: "Gullhaven actuator spares",
+    due: 24,
+    kickoff: -3,
+    type: "production",
+    extra: { partNumber: "DEMO-A4300" },
+  });
+  await score(p23, [3, 2, 4, 3, 3]);
+  await act(a0, "createBom", {
+    proposalId: p23,
+    name: "Base",
+    quantity: "5",
+    pulledFrom: "ERP BOMs",
+    lines: pulledLines(pulledPart, 5),
+  });
+
   /* 11. Nuclear: a two-level assembly, fully priced, review returned for changes. */
   const NUCLEAR = ["QC-DEMO-NQA1", "QC-DEMO-10CFR21", "QC-DEMO-COC"];
   const p11 = await proposal(a2, "DEMO-1011", {
@@ -1461,7 +1500,7 @@ async function build({
     extra: { solicitationReference: "DEMO-RFQ-8810" },
   });
   await score(p11, [4, 4, 5, 4, 3]);
-  const b11 = await bom(a2, p11, "DEMO-1011-B1", "Sensor cable assemblies", "6");
+  const b11 = await bom(a2, p11, "Base", "6");
   const assembly = await line(a2, b11, {
     part: "DEMO-R5000",
     description: "Pump sensor cable assembly (in house)",
@@ -1535,10 +1574,7 @@ async function build({
     },
     "rfqId",
   );
-  await act(a1, "exportRfq", {
-    rfqId: sentRfq,
-    expectedVersion: (await db.rfq.findUniqueOrThrow({ where: { id: sentRfq } })).version,
-  });
+  await act(a1, "exportRfq", { rfqId: sentRfq });
   if (kitRequest)
     for (const [method, note] of [
       [
@@ -2274,7 +2310,7 @@ async function build({
           ...(agreement.lta ? { lta: true } : {}),
           ...(agreement.program ? { program: agreement.program } : {}),
           ...(agreement.counts === false ? { countsTowardGoal: false } : {}),
-          fileRef: "Demo: no agreement file exists.",
+          fileRef: "Demo: no file.",
           notes: `Demo agreement. ${agreement.notes}`,
           createdAt: now,
           updatedAt: now,

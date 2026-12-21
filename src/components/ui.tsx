@@ -38,7 +38,7 @@ export function BrandLockup({ size = 36 }: { size?: number }) {
       <BrandMark size={size} />
       <span className="brand-words">
         <span className="brand-text">
-          Proposal <strong>Workbench</strong>
+          B<span className="brand-amp">&amp;</span>P <strong>Workbench</strong>
         </span>
         <span className="brand-sub">JF Concept</span>
       </span>
@@ -124,6 +124,7 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
     arrow: <path d="M4 12h16m-6-6 6 6-6 6" />,
     plus: <path d="M12 4v16M4 12h16" />,
     check: <path d="m5 12 4 4L19 6" />,
+    trash: <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />,
     close: <path d="m6 6 12 12M6 18 18 6" />,
     search: (
       <>
@@ -332,6 +333,8 @@ export function FormShell({
   error,
   busy,
   label = "Save changes",
+  note = "",
+  disabled = false,
   onSubmit,
   onClose,
 }: {
@@ -339,6 +342,8 @@ export function FormShell({
   error: string;
   busy: boolean;
   label?: string;
+  note?: string;
+  disabled?: boolean;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onClose: () => void;
 }) {
@@ -354,12 +359,12 @@ export function FormShell({
         ) : null}
       </div>
       <footer className="modal-footer">
-        <span>Changes are saved to your shared workspace.</span>
+        <span>{note}</span>
         <div className="button-row">
           <button type="button" className="button secondary" onClick={cancel} disabled={busy}>
             Cancel
           </button>
-          <button className="button primary" type="submit" disabled={busy}>
+          <button className="button primary" type="submit" disabled={busy || disabled}>
             {busy ? "Saving…" : label}
             <Icon name="arrow" size={16} />
           </button>
@@ -423,7 +428,7 @@ export function money(value: string | null, currency = "USD", maximumFractionDig
 /** What each kind of price is called on screen. */
 export const PRICE_KINDS = {
   QUOTE: "Supplier quote",
-  LTA: "Agreement price",
+  LTA: "Price Agreement",
   HISTORICAL: "PO history",
   ESTIMATE: "Estimate",
 } as const;

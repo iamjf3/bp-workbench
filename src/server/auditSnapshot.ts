@@ -1,3 +1,4 @@
+import { isLta } from "@/tracker/app/domain/lta";
 import { Prisma, type User } from "@prisma/client";
 import type { AuditSnapshot } from "@/shared/audit";
 import type { Agreement } from "@/tracker/app/domain/types";
@@ -165,13 +166,14 @@ export async function auditSnapshot(
         quotes: quoteRows,
         suppliers: supplierRows,
         agreements: agreements.map(
-          ({ id, supplier, partNumbers, signedDate, expiresDate, fileRef }) => ({
+          ({ id, supplier, partNumbers, signedDate, expiresDate, fileRef, ...rest }) => ({
             id,
             supplier,
             partNumbers,
             signedDate,
             expiresDate,
             fileRef,
+            lta: isLta({ signedDate, expiresDate, ...rest }),
           }),
         ),
         rfqs: rfqs.map((rfq) => ({
@@ -183,6 +185,7 @@ export async function auditSnapshot(
           createdAt: rfq.createdAt.toISOString(),
           responseDueDate: dateOnly(rfq.responseDueDate),
           requestedValidThrough: dateOnly(rfq.requestedValidThrough),
+          askReturnDate: rfq.askReturnDate,
           items: rfq.items.map((item) => ({
             id: item.id,
             partNumber: item.partNumber,

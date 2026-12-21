@@ -10,7 +10,7 @@ import {
   requireUser,
   sessionUser,
 } from "./auth";
-import { dataSources, getBom, poHistory, searchParts } from "./dataSources";
+import { dataSources, getBom, lastPos, poHistory, searchParts } from "./dataSources";
 import { errorResponse, jsonBody, response, sameOrigin } from "./http";
 import { saveTracker } from "./tracker/ops";
 import { saveSchema } from "./tracker/schema";
@@ -78,6 +78,10 @@ export const api = {
     await requireUser(request);
     return response(await poHistory(new URL(request.url).searchParams));
   }),
+  dataLastPos: handle(async (request) => {
+    await requireUser(request);
+    return response(await lastPos(new URL(request.url).searchParams));
+  }),
   /**
    * A small marker that changes whenever anyone saves anything. Open pages ask for it now and
    * then and reload the workspace only when it moved, so everyone sees the same data.
@@ -134,6 +138,7 @@ const routes: Record<string, Handler> = {
   "GET /api/data/parts": api.dataParts,
   "GET /api/data/bom": api.dataBom,
   "GET /api/data/po-history": api.dataPoHistory,
+  "GET /api/data/last-pos": api.dataLastPos,
   "GET /api/changes": api.changes,
   "POST /api/actions": api.actions,
   "POST /api/audit-package": api.auditPackage,

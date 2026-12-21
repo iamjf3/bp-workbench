@@ -168,6 +168,7 @@ const input = {
       createdAt: "",
       responseDueDate: "",
       requestedValidThrough: "",
+      askReturnDate: false,
       items: [
         {
           id: "ri",

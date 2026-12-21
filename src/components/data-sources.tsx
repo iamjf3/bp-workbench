@@ -8,7 +8,9 @@ import type {
   DataSourceId,
   DataSourceStatus,
   DataSourcesResponse,
+  LastPosResponse,
   PartMatch,
+  PartPo,
   PartsResponse,
   PoHistoryResponse,
   PoPrice,
@@ -43,7 +45,12 @@ export function useDataSources(): Record<DataSourceId, DataSourceStatus> | null 
   if (!state) return null;
   const off = (id: DataSourceId): DataSourceStatus => ({ id, label: "", mode: "off" });
   const find = (id: DataSourceId) => state.find((row) => row.id === id) ?? off(id);
-  return { parts: find("parts"), bom: find("bom"), poHistory: find("poHistory") };
+  return {
+    parts: find("parts"),
+    bom: find("bom"),
+    poHistory: find("poHistory"),
+    suppliers: find("suppliers"),
+  };
 }
 
 export const fetchBom = (part: string, revision: string) =>
@@ -52,6 +59,34 @@ export const fetchBom = (part: string, revision: string) =>
   );
 export const fetchPoHistory = (part: string) =>
   readSource<PoHistoryResponse>(`/api/data/po-history?${new URLSearchParams({ part })}`);
+
+/** The latest purchase orders for several parts at once, newest first. */
+export async function fetchLastPos(parts: string[]): Promise<PartPo[]> {
+  const wanted = [...new Set(parts.map((part) => part.trim()).filter(Boolean))].sort();
+  const batches: Promise<LastPosResponse>[] = [];
+  for (let at = 0; at < wanted.length; at += 100)
+    batches.push(
+      readSource<LastPosResponse>(
+        `/api/data/last-pos?${new URLSearchParams({ parts: wanted.slice(at, at + 100).join(",") })}`,
+      ),
+    );
+  return (await Promise.all(batches)).flatMap((body) => body.pos);
+}
+
+/** `fetchLastPos` for a screen: null while it loads, empty when PO history is off or fails. */
+export function useLastPos(parts: string[]): PartPo[] | null {
+  const key = [...new Set(parts)].sort().join(",");
+  const [state, setState] = useState<{ key: string; pos: PartPo[] } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const done = (pos: PartPo[]) => live && setState({ key, pos });
+    fetchLastPos(key ? key.split(",") : []).then(done, () => done([]));
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return state?.key === key ? state.pos : null;
+}
 
 /**
  * A part number box that searches the parts list as you type. Picking a part fills the box and
@@ -95,7 +130,7 @@ export function PartPicker({
   function search(query: string) {
     window.clearTimeout(timer.current);
     const text = query.trim();
-    if (!searching || text.length < 2) {
+    if (!searching) {
       setMatches([]);
       setChecked(null);
       return;
@@ -127,7 +162,12 @@ export function PartPicker({
 
   const showList = open && matches.length > 0;
   const notListed =
-    searching && checked && !checked.found && checked.query === value.trim() && !showList;
+    searching &&
+    value.trim() &&
+    checked &&
+    !checked.found &&
+    checked.query === value.trim() &&
+    !showList;
   return (
     <div className="part-picker">
       <input
@@ -151,7 +191,11 @@ export function PartPicker({
           search(event.target.value);
           onType?.(event.target.value);
         }}
-        onFocus={() => setOpen(true)}
+        // The list opens right away, so a part can be picked without knowing its number.
+        onFocus={() => {
+          setOpen(true);
+          if (!matches.length) search(value);
+        }}
         onBlur={() => window.setTimeout(() => setOpen(false), 120)}
         onKeyDown={(event) => {
           if (!showList) return;
@@ -171,6 +215,9 @@ export function PartPicker({
         <ul className="part-options" id={listId} role="listbox">
           {matches.map((part, index) => (
             <li
+              ref={
+                index === active ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined
+              }
               key={`${part.partNumber}-${part.revision}`}
               id={`${listId}-${index}`}
               role="option"
@@ -337,7 +384,10 @@ export function PoHistoryPanel({
 const SOURCE_PURPOSE: Record<DataSourceId, string> = {
   parts: "Part numbers offered as you type a part on a proposal, BOM or quote.",
   bom: "BOM structures pulled in when you add a BOM for a top-level part.",
-  poHistory: "Past purchase order prices, and the quote attached to each PO, for PO history.",
+  poHistory:
+    "Past purchase order prices, the quote attached to each PO, and who to send an RFQ to.",
+  suppliers:
+    "Each supplier's size, small business status, and whether it's on hold or okay to quote.",
 };
 const MODE_TEXT: Record<DataSourceStatus["mode"], string> = {
   demo: "Demo data",

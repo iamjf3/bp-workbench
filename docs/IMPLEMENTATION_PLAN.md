@@ -1,4 +1,4 @@
-# Proposal Workbench implementation plan
+# B&P Workbench implementation plan
 
 Date: October 27, 2026
 

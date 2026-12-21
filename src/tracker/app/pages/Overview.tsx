@@ -92,9 +92,6 @@ export function Overview() {
               ))}
           </select>
         )}
-        <div className="page-meta">
-          {new Date(today + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}
-        </div>
       </div>
 
       <section className="kpi-strip kpi-strip-7" aria-label="Key metrics">

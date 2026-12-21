@@ -1,4 +1,4 @@
-# Proposal Workbench
+# B&P Workbench
 
 An independent, MIT-licensed Bids & Proposals workbench for Analysts and Managers.
 It starts empty: the team enters its contracts, proposals, BOMs, suppliers and

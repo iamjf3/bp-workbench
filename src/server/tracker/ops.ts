@@ -29,6 +29,7 @@ import {
   loadCatalog,
   people,
   refreshProposal,
+  renumberBoms,
   reopenBoms,
 } from "./cards";
 import {
@@ -247,6 +248,8 @@ async function updateCard(tx: Tx, user: User, op: TrackerOp): Promise<unknown> {
       ...(shared.length || finishing || reopening ? { version: { increment: 1 } } : {}),
     },
   });
+  if (card.bpNumber !== next.bpNumber)
+    await renumberBoms(tx, card.id, card.bpNumber, next.bpNumber);
   if (reopening) {
     await reopenBoms(tx, user, card.id, next.bpNumber);
     await refreshProposal(tx, user, card.id);

@@ -1,5 +1,6 @@
 "use client";
 
+import { isQuoted } from "@/domain/procurement";
 import { SlideGroup } from "./motion";
 import { useDeferredValue, useMemo, useState, type FormEvent } from "react";
 import type { Bom, BomItem, CommodityGroup, Proposal, Workspace } from "@/shared/contracts";
@@ -59,8 +60,8 @@ export function SmallBusinessPlanPanel({ data, act, proposal, bom, canEdit }: Pr
     [bom.items, bom.proposalAmount, data.quotes, data.suppliers, data.commodityGroups],
   );
   const tables = useMemo(() => [goalsTable(plan, title), typesTable(plan, title)], [plan, title]);
-  const base = `${fileSafe(proposal.number)}_${fileSafe(bom.number)}_small-business-plan`;
-  const source = `${proposal.number} · ${bom.name} (${bom.number}), BOM version ${bom.version}. Generated ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC from the suppliers selected on the BOM.`;
+  const base = `${fileSafe(bom.number)}_${fileSafe(bom.name)}_small-business-plan`;
+  const source = `${bom.number} · ${bom.name}, BOM version ${bom.version}. Generated ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC from the suppliers selected on the BOM.`;
 
   async function copy(which: PlanTable[]) {
     const html = tablesHtml(which);
@@ -130,7 +131,7 @@ export function SmallBusinessPlanPanel({ data, act, proposal, bom, canEdit }: Pr
       <section className="panel">
         <header className="panel-header">
           <div>
-            <span className="section-kicker">FAR 52.219-9 · {bom.number}</span>
+            <span className="section-kicker">FAR 52.219-9 · {bom.name}</span>
             <h2>Small business subcontracting plan</h2>
           </div>
           <div className="button-row">
@@ -520,7 +521,7 @@ function Breakdown({ plan, bom, data }: { plan: SmallBusinessPlan; bom: Bom; dat
     [plan.lines, query, names],
   );
   const counted = plan.lines.length;
-  const buy = bom.items.filter((item) => item.sourceType === "BUY").length;
+  const buy = bom.items.filter(isQuoted).length;
   return (
     <section className="panel">
       <header className="panel-header">

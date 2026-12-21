@@ -4,6 +4,7 @@ import { sql, sqlTransaction } from "./db";
 import { asModel } from "./rows";
 import { appUrl } from "./env";
 import { AppError } from "./errors";
+import { toEmployees } from "./tracker/project";
 
 /**
  * Who is using the app. Two ways, set by IDENTITY_MODE:
@@ -122,11 +123,24 @@ export async function requireUser(request: Request) {
 /** The people to choose from. Only in "choose" mode; with single sign-on there is no list. */
 export async function choosablePeople() {
   if (identityMode() !== "choose") throw new AppError("Sign in through single sign-on.", 404);
-  const people = await sql<{ id: string; name: string; role: string; teamRole: string }>(
-    `SELECT u."id", u."name", u."role", t."name" AS "teamRole" FROM "User" u
-     JOIN "TeamRole" t ON t."id" = u."teamRoleId" WHERE u."active" ORDER BY u."name" ASC LIMIT 1000`,
+  const [people, everyone, looks] = await Promise.all([
+    sql<{ id: string; name: string; role: string; teamRole: string }>(
+      `SELECT u."id", u."name", u."role", t."name" AS "teamRole" FROM "User" u
+       JOIN "TeamRole" t ON t."id" = u."teamRoleId" WHERE u."active" ORDER BY u."name" ASC LIMIT 1000`,
+    ),
+    sql<{ id: string; name: string; active: boolean }>(`SELECT "id", "name", "active" FROM "User"`),
+    sql<{ id: string; value: unknown }>(
+      `SELECT "id", "value" FROM "TrackerRecord" WHERE "collection" = 'employees'`,
+    ),
+  ]);
+  // The same color as on the person's proposals.
+  const colors = new Map(
+    toEmployees(everyone, new Map(looks.map((row) => [row.id, row.value]))).map((person) => [
+      person.id,
+      person.color,
+    ]),
   );
-  return people;
+  return people.map((person) => ({ ...person, color: colors.get(person.id) ?? null }));
 }
 
 function sessionHours() {

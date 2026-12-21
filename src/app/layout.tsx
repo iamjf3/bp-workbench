@@ -10,7 +10,7 @@ import "./globals.css";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Proposal Workbench",
+  title: "B&P Workbench",
   description: "A shared workspace for proposal material sourcing and independent review.",
   robots: { index: false, follow: false },
 };

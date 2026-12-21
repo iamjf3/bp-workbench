@@ -1,7 +1,16 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { isTrackerPage, TRACKER_PAGES, type TrackerPage } from "@/tracker/pages";
 
-const WORK_VIEWS = ["proposals", "rfqs", "quotes", "suppliers", "inbox", "people", "data"] as const;
+const WORK_VIEWS = [
+  "proposals",
+  "rfqs",
+  "quotes",
+  "suppliers",
+  "inbox",
+  "people",
+  "data",
+  "sourcing",
+] as const;
 export type WorkView = (typeof WORK_VIEWS)[number];
 export type View = WorkView | TrackerPage;
 type PageLink = { id: View; label: string };
@@ -17,7 +26,6 @@ export const NAVIGATION: { title: string; items: NavItem[] }[] = [
       { id: "proposals", label: "Proposals & BOMs", icon: "layers" },
       tracker("tracker"),
       tracker("board"),
-      tracker("analytics"),
     ],
   },
   {
@@ -41,11 +49,13 @@ export const NAVIGATION: { title: string; items: NavItem[] }[] = [
   {
     title: "Manage",
     items: [
+      tracker("analytics"),
       { id: "people", label: "People & Roles", icon: "team", managerOnly: true },
       {
         ...tracker("config"),
         tabs: [
           { id: "config", label: "Configuration" },
+          { id: "sourcing", label: "RFQs & Sourcing" },
           { id: "data", label: "Data Sources" },
         ],
       },

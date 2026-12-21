@@ -53,8 +53,7 @@ async function intake(user = analyst, extra: Record<string, unknown> = {}) {
 async function addBom(proposalId: string, user = analyst) {
   const bom = await performAction(user, "createBom", {
     proposalId,
-    number: `${tag}-B-${randomUUID().slice(0, 6)}`,
-    name: "Synthetic configuration",
+    name: `Configuration ${randomUUID().slice(0, 6)}`,
     quantity: "10",
   });
   const bomId = String(bom.data!.bomId);

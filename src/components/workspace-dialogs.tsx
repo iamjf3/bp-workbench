@@ -1,112 +1,28 @@
 "use client";
 
-import { SlideGroup, Switch } from "./motion";
-import { useState } from "react";
-import { SOCIOECONOMIC, SOURCING_BASES, type SourcingBasis } from "@/shared/contracts";
-import { SOCIOECONOMIC_LABELS } from "@/domain/smallBusiness";
-import type { PriceTier, Quote, Workspace } from "@/shared/contracts";
-import { compatibleQuote, quoteCost, undatedPrice } from "@/domain/commercial";
-import { recommendSuppliers } from "@/domain/sourcing";
-import type { Act } from "./workbench";
-import { go } from "./navigation";
-import { PartPicker, PoHistoryPanel, fetchBom, useDataSources } from "./data-sources";
-import type { PartMatch, SourceBom } from "@/shared/dataSources";
+import { useEffect, useState } from "react";
+import { Switch } from "./motion";
+import type { AgreementOption, BomItem, PriceTier, Quote } from "@/shared/contracts";
+import { undatedPrice } from "@/domain/commercial";
+import { splitByHistory } from "@/domain/procurement";
+import { pulledLines } from "@/domain/pulledBom";
 import {
-  Badge,
-  Dialog,
-  EmptyState,
-  Field,
-  FormShell,
-  Icon,
-  formatDate,
-  kindLabel,
-  label,
-  money,
-  values,
-} from "./ui";
-
-export type DialogState = {
-  type:
-    | "contract"
-    | "proposal"
-    | "bom"
-    | "item"
-    | "assign"
-    | "quote"
-    | "quoteDetails"
-    | "compare"
-    | "rfq"
-    | "review"
-    | "supplier";
-  proposalId?: string;
-  bomId?: string;
-  itemId?: string;
-  parentId?: string;
-  itemIds?: string[];
-  quoteId?: string;
-  reviewId?: string;
-  supplierId?: string;
-  /** For a new quote: the kind of price and what to fill in. */
-  kind?: Quote["kind"];
-  agreementId?: string;
-  partNumber?: string;
-};
-type Props = { data: Workspace; dialog: DialogState; act: Act; onClose: () => void };
-
-function useSave(act: Act, onClose: () => void) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function save(action: string, payload: Record<string, unknown>) {
-    setBusy(true);
-    setError("");
-    try {
-      const result = await act(action, payload);
-      onClose();
-      return result;
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The change could not be saved.");
-      setBusy(false);
-      return null;
-    }
-  }
-  return { busy, error, save, setError };
-}
-
-function qualityLines(value: FormDataEntryValue | undefined) {
-  return String(value || "")
-    .split(/\r?\n/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-function strings(value: FormDataEntryValue | undefined) {
-  return String(value || "")
-    .split(/[\n,]/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-function isoDay(offset = 0) {
-  const date = new Date();
-  date.setUTCDate(date.getUTCDate() + offset);
-  return date.toISOString().slice(0, 10);
-}
-function inputText(value: FormDataEntryValue | undefined) {
-  return String(value || "").trim();
-}
-
-/** One-time charges on the pricing form, in the standard BOM template's order where it has them. */
-const CHARGE_FIELDS = [
-  ["nre", "NRE"],
-  ["base", "Base"],
-  ["pcb", "PCB"],
-  ["solder", "Solder"],
-  ["stencils", "Stencils"],
-  ["waveRouter", "Wave/router"],
-  ["pallet", "Pallet"],
-  ["tooling", "Tooling"],
-  ["packaging", "Packaging"],
-  ["freight", "Freight"],
-  ["otherCharges", "Other charges"],
-] as const;
+  CHARGE_FIELDS,
+  inputText,
+  isoDay,
+  qualityLines,
+  quoteLabel,
+  SavedAt,
+  useSave,
+  type Props,
+} from "./dialog-parts";
+import { CompareDialog, RfqDialog } from "./sourcing-dialogs";
+import { SupplierDialog } from "./supplier-dialog";
+export type { DialogState } from "./dialog-parts";
+import { go } from "./navigation";
+import { PartPicker, fetchBom, fetchLastPos, useDataSources } from "./data-sources";
+import type { PartMatch, PartPo, SourceBom } from "@/shared/dataSources";
+import { Badge, Dialog, Field, FormShell, Icon, formatDate, label, money, values } from "./ui";
 
 export function WorkspaceDialogs(props: Props) {
   switch (props.dialog.type) {
@@ -116,6 +32,10 @@ export function WorkspaceDialogs(props: Props) {
       return <ProposalDialog {...props} />;
     case "bom":
       return <BomDialog {...props} />;
+    case "copyBom":
+      return <CopyBomDialog {...props} />;
+    case "removeItem":
+      return <RemoveItemDialog {...props} />;
     case "item":
       return <ItemDialog {...props} />;
     case "assign":
@@ -367,112 +287,70 @@ function ProposalDialog({ data, dialog, act, onClose }: Props) {
   );
 }
 
-/**
- * Turns a BOM structure from the ERP data mart into BOM lines with total required units, each
- * line after its parent. Parents are Make assemblies, since only those can hold parts.
- */
-export function pulledLines(source: SourceBom, topQuantity: number) {
-  const top = source.lines.find((line) => line.parentPartNumber === null);
-  const rows = top
-    ? source.lines
-    : [
-        {
-          partNumber: source.partNumber,
-          revision: source.revision,
-          description: source.description,
-          parentPartNumber: null,
-          quantityPer: "1",
-          makeBuy: "MAKE" as const,
-        },
-        ...source.lines.map((line) => ({
-          ...line,
-          parentPartNumber: line.parentPartNumber ?? source.partNumber,
-        })),
-      ];
-  const out: {
-    partNumber: string;
-    revision: string;
-    description: string;
-    sourceType: "MAKE" | "BUY";
-    quantity: string;
-    commodityCode: string;
-    manufacturer: string;
-    manufacturerPartNumber: string;
-    qualityClauses: string[];
-    parentIndex: number | null;
-  }[] = [];
-  const latest = new Map<string, number>();
-  let pending = rows.slice();
-  while (pending.length) {
-    const next: typeof pending = [];
-    for (const line of pending) {
-      const parentIndex =
-        line.parentPartNumber === null ? null : latest.get(line.parentPartNumber.toUpperCase());
-      if (parentIndex === undefined) {
-        next.push(line);
-        continue;
-      }
-      const parentTotal = parentIndex === null ? topQuantity : Number(out[parentIndex]!.quantity);
-      const per = Number(line.quantityPer);
-      const total = Math.max(
-        1,
-        Math.ceil((Number.isFinite(per) && per > 0 ? per : 1) * parentTotal),
-      );
-      if (parentIndex !== null) out[parentIndex]!.sourceType = "MAKE";
-      latest.set(line.partNumber.toUpperCase(), out.length);
-      out.push({
-        partNumber: line.partNumber,
-        revision: line.revision || "A",
-        description: line.description || line.partNumber,
-        sourceType: line.makeBuy,
-        quantity: String(total),
-        commodityCode: line.commodityCode ?? "",
-        manufacturer: line.manufacturer ?? "",
-        manufacturerPartNumber: line.manufacturerPartNumber ?? "",
-        qualityClauses: [],
-        parentIndex,
-      });
-    }
-    if (next.length === pending.length) break; // Lines whose parent never appears are left out.
-    pending = next;
-  }
-  return out;
+/** The names a BOM usually gets, leaving out the ones this proposal already has. */
+function bomNames(taken: string[]) {
+  const used = new Set(taken.map((name) => name.trim().toUpperCase()));
+  const options = Array.from({ length: used.size + 2 }, (_, index) => `Option ${index + 1}`);
+  return ["Base", ...options].filter((name) => !used.has(name.toUpperCase())).slice(0, 4);
 }
+/** "Base" becomes "Base Revision 2", then "Base Revision 3". */
+export function nextRevision(name: string, taken: string[]) {
+  const used = new Set(taken.map((value) => value.trim().toUpperCase()));
+  const base = name.replace(/\s+revision\s+\d+$/i, "").trim();
+  for (let number = 2; ; number++) {
+    const next = `${base} Revision ${number}`;
+    if (!used.has(next.toUpperCase())) return next;
+  }
+}
+
+type Pulled = {
+  key: string;
+  bom: SourceBom | null;
+  /** Past purchases of its parts, which decide what is bought whole. */
+  pos: PartPo[];
+  error?: string;
+};
 
 function BomDialog({ data, dialog, act, onClose }: Props) {
   const proposal = data.proposals.find((row) => row.id === dialog.proposalId);
-  const others = data.boms.filter((row) => row.proposalId === dialog.proposalId).length;
+  const names = bomNames(
+    data.boms.filter((row) => row.proposalId === dialog.proposalId).map((row) => row.name),
+  );
   const { busy, error, save } = useSave(act, onClose);
   const source = useDataSources()?.bom;
   const pulling = Boolean(source && source.mode !== "off");
   const firstPart = /[,;\n]/.test(proposal?.partNumber ?? "") ? "" : (proposal?.partNumber ?? "");
-  const [part, setPart] = useState<PartMatch | null>(null);
-  const [name, setName] = useState("");
-  const [found, setFound] = useState<{ key: string; bom: SourceBom | null; error?: string } | null>(
-    null,
+  const [part, setPart] = useState<Pick<PartMatch, "partNumber" | "revision"> | null>(
+    firstPart ? { partNumber: firstPart, revision: "" } : null,
   );
+  const [name, setName] = useState(names[0]!);
+  const [found, setFound] = useState<Pulled | null>(null);
   const [usePulled, setUsePulled] = useState(true);
   const key = part ? `${part.partNumber}|${part.revision}` : "";
   const result = found?.key === key ? found : null;
-  function lookUp(next: PartMatch) {
-    setPart(next);
-    setName((current) => current || next.description);
-    if (!pulling) return;
-    const lookup = `${next.partNumber}|${next.revision}`;
-    fetchBom(next.partNumber, next.revision).then(
-      (body) => setFound({ key: lookup, bom: body.bom }),
-      (failure: Error) => setFound({ key: lookup, bom: null, error: failure.message }),
-    );
-  }
-  const pulled = usePulled && result?.bom ? result.bom : null;
+  useEffect(() => {
+    if (!pulling || !key) return;
+    let live = true;
+    const [partNumber, revision] = key.split("|") as [string, string];
+    fetchBom(partNumber, revision)
+      .then(async ({ bom }) => ({
+        key,
+        bom,
+        pos: bom
+          ? await fetchLastPos(bom.lines.map((line) => line.partNumber)).catch(() => [])
+          : [],
+      }))
+      .catch((failure: Error) => ({ key, bom: null, pos: [], error: failure.message }))
+      .then((value) => live && setFound(value));
+    return () => {
+      live = false;
+    };
+  }, [pulling, key]);
+  const pulled = usePulled && result?.bom ? result : null;
   return (
     <Dialog
       title="Add a BOM"
-      description={
-        pulling
-          ? `Pick the top-level part to pull its BOM from the ${source!.label}, or add lines by hand.`
-          : "One BOM per top-level configuration or quantity option."
-      }
+      description={proposal ? `BOM number ${proposal.number}` : undefined}
       onClose={onClose}
       busy={busy}
     >
@@ -481,21 +359,28 @@ function BomDialog({ data, dialog, act, onClose }: Props) {
         error={error}
         label="Add BOM"
         onClose={onClose}
+        // Saving before the lookup answers would add an empty BOM.
+        disabled={pulling && Boolean(part) && !result}
         onSubmit={(event) => {
           event.preventDefault();
           const input = values(event.currentTarget);
           const quantity = inputText(input.quantity);
           void save("createBom", {
             proposalId: dialog.proposalId,
-            number: inputText(input.number),
-            name: inputText(input.name),
+            name: name.trim(),
             quantity,
             ...(pulled
-              ? { lines: pulledLines(pulled, Number(quantity) || 1), pulledFrom: source!.label }
+              ? {
+                  lines: splitByHistory(
+                    pulledLines(pulled.bom!, Number(quantity) || 1),
+                    pulled.pos,
+                  ),
+                  pulledFrom: source!.label,
+                }
               : {}),
-          }).then((result) => {
+          }).then((saved) => {
             // Open the new BOM, so its lines are on screen.
-            const bomId = result?.data?.bomId;
+            const bomId = saved?.data?.bomId;
             if (dialog.proposalId && typeof bomId === "string")
               go("proposals", dialog.proposalId, bomId);
           });
@@ -507,8 +392,8 @@ function BomDialog({ data, dialog, act, onClose }: Props) {
               <PartPicker
                 name="topPart"
                 defaultValue={firstPart}
-                autoFocus
-                onPick={lookUp}
+                autoFocus={!firstPart}
+                onPick={setPart}
                 onType={(value) => {
                   if (part && value.trim().toUpperCase() !== part.partNumber.toUpperCase())
                     setPart(null);
@@ -525,7 +410,7 @@ function BomDialog({ data, dialog, act, onClose }: Props) {
                       onChange={(event) => setUsePulled(event.target.checked)}
                     />
                     <span>
-                      Pull {result.bom.lines.length} lines from the {source!.label}
+                      Pull the whole BOM from the {source!.label}: {result.bom.lines.length} lines
                     </span>
                   </label>
                 ) : (
@@ -539,13 +424,14 @@ function BomDialog({ data, dialog, act, onClose }: Props) {
               )
             ) : null}
           </div>
-          <Field label="BOM number">
+          <Field label="Configuration">
             <input
-              name="number"
+              name="name"
               required
-              maxLength={80}
-              defaultValue={proposal ? `${proposal.number}-BOM${others + 1}` : undefined}
-              placeholder="Unique BOM reference"
+              maxLength={200}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="Base, Option 1, Base Revision 2"
             />
           </Field>
           <Field label="Top-level quantity">
@@ -559,19 +445,120 @@ function BomDialog({ data, dialog, act, onClose }: Props) {
               defaultValue="1"
             />
           </Field>
-          <div className="full-span">
-            <Field label="Configuration name">
-              <input
-                name="name"
-                required
-                maxLength={200}
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="Base configuration / option 1 / quantity 10"
-              />
-            </Field>
+          <div className="full-span name-chips" role="group" aria-label="Configuration names">
+            {names.map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={name === option}
+                className={`name-chip${name === option ? " selected" : ""}`}
+                onClick={() => setName(option)}
+              >
+                {option}
+              </button>
+            ))}
           </div>
         </div>
+      </FormShell>
+    </Dialog>
+  );
+}
+
+/** Copies a BOM with its lines and prices. The original stays as it is. */
+function CopyBomDialog({ data, dialog, act, onClose }: Props) {
+  const bom = data.boms.find((row) => row.id === dialog.bomId);
+  const taken = data.boms
+    .filter((row) => row.proposalId === bom?.proposalId)
+    .map((row) => row.name);
+  const [name, setName] = useState(bom ? nextRevision(bom.name, taken) : "");
+  const { busy, error, save } = useSave(act, onClose);
+  if (!bom) return null;
+  const options = [nextRevision(bom.name, taken), ...bomNames(taken).slice(0, 2)];
+  return (
+    <Dialog
+      title={`Copy ${bom.name}`}
+      description={`${bom.items.length} lines and their selected prices are copied. ${bom.name} stays as it is.`}
+      onClose={onClose}
+      busy={busy}
+    >
+      <FormShell
+        busy={busy}
+        error={error}
+        label="Copy BOM"
+        onClose={onClose}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save("copyBom", { bomId: bom.id, name: name.trim() }).then((saved) => {
+            const bomId = saved?.data?.bomId;
+            if (typeof bomId === "string") go("proposals", bom.proposalId, bomId);
+          });
+        }}
+      >
+        <Field label="Name of the copy">
+          <input
+            required
+            autoFocus
+            maxLength={200}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </Field>
+        <div className="name-chips" role="group" aria-label="Suggested names">
+          {options.map((option) => (
+            <button
+              key={option}
+              type="button"
+              aria-pressed={name === option}
+              className={`name-chip${name === option ? " selected" : ""}`}
+              onClick={() => setName(option)}
+            >
+              {option}
+            </button>
+          ))}
+        </div>
+      </FormShell>
+    </Dialog>
+  );
+}
+
+/** Every line under one, at any depth. */
+function linesUnder(id: string, items: BomItem[]): BomItem[] {
+  const found = new Set([id]);
+  for (let size = 0; size !== found.size; ) {
+    size = found.size;
+    for (const item of items) if (item.parentId && found.has(item.parentId)) found.add(item.id);
+  }
+  found.delete(id);
+  return items.filter((item) => found.has(item.id));
+}
+
+function RemoveItemDialog({ data, dialog, act, onClose }: Props) {
+  const bom = data.boms.find((row) => row.id === dialog.bomId);
+  const item = bom?.items.find((row) => row.id === dialog.itemId);
+  const { busy, error, save } = useSave(act, onClose);
+  if (!bom || !item) return null;
+  const under = linesUnder(item.id, bom.items).length;
+  return (
+    <Dialog title={`Remove ${item.partNumber}?`} onClose={onClose} busy={busy}>
+      <FormShell
+        busy={busy}
+        error={error}
+        label={under ? `Remove ${under + 1} lines` : "Remove line"}
+        onClose={onClose}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save("removeBomItem", {
+            bomId: bom.id,
+            itemId: item.id,
+            expectedVersion: bom.version,
+          });
+        }}
+      >
+        <p>
+          {item.description} comes off {bom.name}
+          {under ? `, with the ${under} ${under === 1 ? "line" : "lines"} under it` : ""}. Its
+          quotes are kept.
+        </p>
       </FormShell>
     </Dialog>
   );
@@ -583,8 +570,20 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
   const [sourceType, setSourceType] = useState(item?.sourceType || "BUY");
   const [revision, setRevision] = useState(item?.revision || "AA");
   const [description, setDescription] = useState(item?.description ?? "");
+  const [details, setDetails] = useState({
+    commodityCode: item?.commodityCode ?? "",
+    manufacturer: item?.manufacturer ?? "",
+    manufacturerPartNumber: item?.manufacturerPartNumber ?? "",
+  });
+  // Quality clauses come with the part from the ERP. Only a part it doesn't have gets them by hand.
+  const [clauses, setClauses] = useState<string[] | null>(item ? item.qualityClauses : null);
+  const parts = useDataSources()?.parts;
   const { busy, error, save } = useSave(act, onClose);
   if (!bom) return null;
+  const fromErp = Boolean(parts && parts.mode !== "off" && clauses);
+  const notParents = new Set(
+    item ? [item.id, ...linesUnder(item.id, bom.items).map((row) => row.id)] : [],
+  );
   // The first line of a BOM is usually the part the proposal is for.
   const proposal = data.proposals.find((row) => row.id === bom.proposalId);
   const mainPart =
@@ -593,8 +592,7 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
       : proposal?.partNumber.slice(0, 120);
   return (
     <Dialog
-      title={item ? `Edit ${item.partNumber}` : "Add a BOM line item"}
-      description="Enter total required units for this BOM option, not quantity per parent assembly."
+      title={item ? `Edit ${item.partNumber}` : "Add a line"}
       onClose={onClose}
       busy={busy}
       wide
@@ -602,7 +600,7 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
       <FormShell
         busy={busy}
         error={error}
-        label={item ? "Save line item" : "Add line item"}
+        label={item ? "Save line" : "Add line"}
         onClose={onClose}
         onSubmit={(event) => {
           event.preventDefault();
@@ -615,12 +613,13 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
             description: inputText(input.description),
             revision: inputText(input.revision).toUpperCase(),
             sourceType,
+            buyComponents: sourceType === "BUY" && Boolean(item?.buyComponents),
             parentId: input.parentId || null,
             quantity: inputText(input.quantity),
-            commodityCode: inputText(input.commodityCode),
-            manufacturer: inputText(input.manufacturer),
-            manufacturerPartNumber: inputText(input.manufacturerPartNumber),
-            qualityClauses: qualityLines(input.qualityClauses),
+            commodityCode: details.commodityCode.trim(),
+            manufacturer: details.manufacturer.trim(),
+            manufacturerPartNumber: details.manufacturerPartNumber.trim(),
+            qualityClauses: fromErp ? clauses : qualityLines(input.qualityClauses),
           });
         }}
       >
@@ -636,6 +635,17 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
                 onPick={(part) => {
                   setRevision(part.revision);
                   setDescription(part.description);
+                  if (part.makeBuy) setSourceType(part.makeBuy);
+                  setDetails({
+                    commodityCode: part.commodityCode ?? "",
+                    manufacturer: part.manufacturer ?? "",
+                    manufacturerPartNumber: part.manufacturerPartNumber ?? "",
+                  });
+                  setClauses(part.qualityClauses ?? []);
+                }}
+                onType={(value) => {
+                  if (value.trim().toUpperCase() !== item?.partNumber.toUpperCase())
+                    setClauses(null);
                 }}
               />
             </Field>
@@ -648,7 +658,7 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
                 required
               />
             </Field>
-            <Field label="Total required units">
+            <Field label="Total quantity">
               <input
                 name="quantity"
                 defaultValue={item?.quantity || bom.quantity}
@@ -670,21 +680,21 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
                 />
               </Field>
             </div>
-            <Field label="Sourcing type">
+            <Field label="Make or buy">
               <select
                 value={sourceType}
                 onChange={(event) => setSourceType(event.target.value as "MAKE" | "BUY")}
               >
-                <option value="BUY">Buy — source this component</option>
-                <option value="MAKE">Make — assembly built internally</option>
+                <option value="BUY">Buy</option>
+                <option value="MAKE">Make</option>
               </select>
             </Field>
             <div className="span-two">
-              <Field label="Parent assembly" hint="Only Make assemblies can have subcomponents.">
+              <Field label="Goes under">
                 <select name="parentId" defaultValue={item?.parentId || dialog.parentId || ""}>
-                  <option value="">Top level — no parent</option>
+                  <option value="">Top level</option>
                   {bom.items
-                    .filter((row) => row.sourceType === "MAKE" && row.id !== item?.id)
+                    .filter((row) => !notParents.has(row.id))
                     .map((row) => (
                       <option value={row.id} key={row.id}>
                         {row.partNumber} · {row.description}
@@ -695,10 +705,11 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
             </div>
             <Field label="Commodity code" optional>
               <input
-                name="commodityCode"
-                defaultValue={item?.commodityCode}
+                value={details.commodityCode}
+                onChange={(event) =>
+                  setDetails((now) => ({ ...now, commodityCode: event.target.value }))
+                }
                 maxLength={80}
-                placeholder="Used for supplier matches"
               />
             </Field>
           </div>
@@ -707,34 +718,53 @@ function ItemDialog({ data, dialog, act, onClose }: Props) {
           <span className="section-kicker">MANUFACTURER &amp; REQUIREMENTS</span>
           <div className="form-grid">
             <Field label="Original manufacturer" optional>
-              <input name="manufacturer" defaultValue={item?.manufacturer} maxLength={200} />
+              <input
+                value={details.manufacturer}
+                onChange={(event) =>
+                  setDetails((now) => ({ ...now, manufacturer: event.target.value }))
+                }
+                maxLength={200}
+              />
             </Field>
             <Field label="Manufacturer part number" optional>
               <input
-                name="manufacturerPartNumber"
-                defaultValue={item?.manufacturerPartNumber}
+                value={details.manufacturerPartNumber}
+                onChange={(event) =>
+                  setDetails((now) => ({ ...now, manufacturerPartNumber: event.target.value }))
+                }
                 maxLength={120}
               />
             </Field>
             <div className="full-span">
-              <Field label="Applicable quality clauses" optional hint="One per line.">
-                <textarea
-                  name="qualityClauses"
-                  defaultValue={item?.qualityClauses.join("\n")}
-                  rows={3}
-                  maxLength={6000}
-                  placeholder="QC-001 — inspection requirement"
-                />
-              </Field>
+              {fromErp ? (
+                <div className="field">
+                  <span className="field-title">Quality clauses</span>
+                  <div className="chips">
+                    {clauses!.length ? (
+                      clauses!.map((clause) => (
+                        <span className="requirement-chip" key={clause}>
+                          {clause}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="muted">None on this part</span>
+                    )}
+                  </div>
+                  <small className="field-hint">From the {parts!.label}. Change them there.</small>
+                </div>
+              ) : (
+                <Field label="Quality clauses" optional hint="One per line.">
+                  <textarea
+                    name="qualityClauses"
+                    defaultValue={item?.qualityClauses.join("\n")}
+                    rows={3}
+                    maxLength={6000}
+                  />
+                </Field>
+              )}
             </div>
           </div>
         </div>
-        {item ? (
-          <div className="notice warning">
-            Changing requirements, quantities or structure invalidates prior reviews. Recheck any
-            selected pricing basis.
-          </div>
-        ) : null}
       </FormShell>
     </Dialog>
   );
@@ -847,7 +877,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
         kind === "ESTIMATE"
           ? "Record an estimate"
           : kind === "LTA"
-            ? "Record an agreement price"
+            ? "Record a price agreement's price"
             : "Record a quote"
       }
       description={
@@ -871,7 +901,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
             supplierId,
             partNumber: inputText(input.partNumber),
             revision: inputText(input.revision).toUpperCase(),
-            qualityClauses: qualityLines(input.qualityClauses),
+            qualityClauses: kind === "LTA" ? [] : qualityLines(input.qualityClauses),
             quoteNumber: inputText(input.quoteNumber),
             validThrough: inputText(input.validThrough) || isoDay(),
             currency: inputText(input.currency).toUpperCase(),
@@ -889,6 +919,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
             tiers: packCost.trim() ? tiers.filter((tier) => tier.unitPrice.trim()) : tiers,
             packQuantity: inputText(input.packQuantity) ? Number(input.packQuantity) : null,
             packCost: packCost.trim() || null,
+            // An agreement's charges and requirements stay in the agreement itself.
             tariffEach: inputText(input.tariffEach) || "0",
             ...Object.fromEntries(
               CHARGE_FIELDS.map(([name]) => [name, inputText(input[name]) || "0"]),
@@ -928,7 +959,7 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
                 onChange={(event) => setKind(event.target.value as Quote["kind"])}
               >
                 <option value="QUOTE">Supplier quote</option>
-                <option value="LTA">Agreement price</option>
+                <option value="LTA">Price Agreement or LTA</option>
                 <option value="ESTIMATE">Estimate</option>
                 {handHistory || kind === "HISTORICAL" ? (
                   <option value="HISTORICAL">PO history</option>
@@ -1187,49 +1218,39 @@ function QuoteDialog({ data, dialog, act, onClose }: Props) {
             range has no maximum.
           </p>
         </div>
-        <div className="form-section optional-section">
-          <span className="section-kicker">ADDITIONAL CHARGES &amp; REQUIREMENTS</span>
-          <div className="form-grid three-col">
-            <Field label="Tariff per unit" optional>
-              <input type="number" min="0" step="0.000001" name="tariffEach" defaultValue="0" />
-            </Field>
-            {CHARGE_FIELDS.map(([name, title]) => (
-              <Field label={title} optional key={name}>
-                <input type="number" min="0" step="0.01" name={name} defaultValue="0" />
+        {kind === "LTA" ? null : (
+          <div className="form-section optional-section">
+            <span className="section-kicker">ADDITIONAL CHARGES &amp; REQUIREMENTS</span>
+            <div className="form-grid three-col">
+              <Field label="Tariff per unit" optional>
+                <input type="number" min="0" step="0.000001" name="tariffEach" defaultValue="0" />
               </Field>
-            ))}
+              {CHARGE_FIELDS.map(([name, title]) => (
+                <Field label={title} optional key={name}>
+                  <input type="number" min="0" step="0.01" name={name} defaultValue="0" />
+                </Field>
+              ))}
+            </div>
+            <Field
+              label="Quality requirements captured on this evidence"
+              optional
+              hint="One per line, exactly as on the part."
+            >
+              <textarea
+                name="qualityClauses"
+                rows={2}
+                maxLength={6000}
+                defaultValue={item?.qualityClauses.join("\n")}
+              />
+            </Field>
           </div>
-          <Field
-            label="Quality requirements captured on this evidence"
-            optional
-            hint="One per line, exactly as on the part."
-          >
-            <textarea
-              name="qualityClauses"
-              rows={2}
-              maxLength={6000}
-              defaultValue={item?.qualityClauses.join("\n")}
-            />
-          </Field>
-          <div className="disabled-upload">
-            <Icon name="shield" size={19} />
-            <span>
-              <strong>File ingestion is not enabled</strong>
-              <small>
-                Private storage and malware scanning must be approved and configured first.
-              </small>
-            </span>
-            <button type="button" className="button secondary compact" disabled>
-              Attach file
-            </button>
-          </div>
-        </div>
+        )}
       </FormShell>
     </Dialog>
   );
 }
 
-export function QuoteFacts({ quote }: { quote: Quote }) {
+function QuoteFacts({ quote, agreement }: { quote: Quote; agreement?: AgreementOption }) {
   return (
     <>
       <dl className="quote-facts">
@@ -1285,48 +1306,60 @@ export function QuoteFacts({ quote }: { quote: Quote }) {
           <p>N/A</p>
         )}
       </div>
-      <div className="quote-subsection">
-        <strong>Additional charges</strong>
-        {Number(quote.tariffEach ?? 0) ? (
-          <div className="fact-row">
-            <span>Tariff per unit</span>
-            <strong>{money(quote.tariffEach ?? "0", quote.currency, 6)}</strong>
-          </div>
-        ) : null}
-        {CHARGE_FIELDS.filter(
-          ([name]) =>
-            ["nre", "tooling", "packaging", "freight", "otherCharges"].includes(name) ||
-            Number(quote[name] ?? 0),
-        ).map(([name, title]) => (
-          <div key={name} className="fact-row">
-            <span>{title}</span>
-            <strong>{quote[name] ? money(quote[name] ?? "0", quote.currency) : "N/A"}</strong>
-          </div>
-        ))}
-      </div>
-      <div className="quote-subsection">
-        <strong>Quality requirements</strong>
-        <div className="chips">
-          {quote.qualityClauses.length ? (
-            quote.qualityClauses.map((clause) => (
-              <span className="requirement-chip" key={clause}>
-                {clause}
-              </span>
-            ))
-          ) : (
-            <span className="muted">N/A — none captured</span>
-          )}
+      {quote.kind === "LTA" ? (
+        <div className="quote-subsection">
+          <strong>Charges and quality requirements</strong>
+          <p>
+            They&apos;re in the agreement:{" "}
+            <SavedAt
+              value={agreement?.fileRef || quote.evidenceReference}
+              text="Open the agreement"
+            />
+          </p>
         </div>
-      </div>
-      <div className="quote-subsection">
-        <strong>Evidence reference</strong>
-        <p className="evidence-reference">
-          {quote.evidenceReference || "N/A — no reference recorded"}
-        </p>
-        <small className="muted">
-          Entered by an internal team member; not supplier-confirmed through this application.
-        </small>
-      </div>
+      ) : (
+        <>
+          <div className="quote-subsection">
+            <strong>Additional charges</strong>
+            {Number(quote.tariffEach ?? 0) ? (
+              <div className="fact-row">
+                <span>Tariff per unit</span>
+                <strong>{money(quote.tariffEach ?? "0", quote.currency, 6)}</strong>
+              </div>
+            ) : null}
+            {CHARGE_FIELDS.filter(
+              ([name]) =>
+                ["nre", "tooling", "packaging", "freight", "otherCharges"].includes(name) ||
+                Number(quote[name] ?? 0),
+            ).map(([name, title]) => (
+              <div key={name} className="fact-row">
+                <span>{title}</span>
+                <strong>{quote[name] ? money(quote[name] ?? "0", quote.currency) : "N/A"}</strong>
+              </div>
+            ))}
+          </div>
+          <div className="quote-subsection">
+            <strong>Quality requirements</strong>
+            <div className="chips">
+              {quote.qualityClauses.length ? (
+                quote.qualityClauses.map((clause) => (
+                  <span className="requirement-chip" key={clause}>
+                    {clause}
+                  </span>
+                ))
+              ) : (
+                <span className="muted">N/A — none captured</span>
+              )}
+            </div>
+          </div>
+          <div className="quote-subsection">
+            <strong>Saved at</strong>
+            <p>
+              <SavedAt value={quote.evidenceReference} text="Open the quote" />
+            </p>
+          </div>
+        </>
+      )}
     </>
   );
 }
@@ -1341,516 +1374,20 @@ function QuoteDetailsDialog({ data, dialog, onClose }: Props) {
       onClose={onClose}
     >
       <div className="modal-body">
-        <Badge tone={undatedPrice(quote.kind) ? "amber" : "teal"}>{kindLabel(quote.kind)}</Badge>
-        <QuoteFacts quote={quote} />
+        <Badge tone={undatedPrice(quote.kind) ? "amber" : "teal"}>
+          {quoteLabel(quote, data.agreements)}
+        </Badge>
+        <QuoteFacts
+          quote={quote}
+          agreement={data.agreements.find((row) => row.id === quote.agreementId)}
+        />
       </div>
       <footer className="modal-footer">
-        <span>Pricing evidence, not a purchase commitment.</span>
+        <span />
         <button className="button secondary" type="button" onClick={onClose}>
           Done
         </button>
       </footer>
-    </Dialog>
-  );
-}
-
-function CompareDialog({ data, dialog, act, onClose }: Props) {
-  const bom = data.boms.find((row) => row.id === dialog.bomId);
-  const item = bom?.items.find((row) => row.id === dialog.itemId);
-  const [filter, setFilter] = useState("current");
-  const [reason, setReason] = useState(item?.selectionReason ?? "");
-  const [basis, setBasis] = useState<SourcingBasis | "">(item?.sourcingBasis ?? "");
-  const [exceptions, setExceptions] = useState(item?.exceptionsNote ?? "");
-  const { busy, error, save } = useSave(act, onClose);
-  if (!bom || !item) return null;
-  // Notes written for the current source mustn't be submitted, unread, for a different one.
-  const kept = (now: string, was: string) => Boolean(was.trim()) && now.trim() === was.trim();
-  const carried =
-    Boolean(item.selectedQuoteId) &&
-    (kept(reason, item.selectionReason) || kept(exceptions, item.exceptionsNote ?? ""));
-  const edited =
-    reason.trim() !== item.selectionReason.trim() ||
-    basis !== item.sourcingBasis ||
-    exceptions.trim() !== (item.exceptionsNote ?? "").trim();
-  const all = data.quotes.filter(
-    (quote) => quote.partNumber.toUpperCase() === item.partNumber.toUpperCase(),
-  );
-  const quotes = all.filter(
-    (quote) =>
-      filter === "all" ||
-      (filter === "history" ? quote.kind === "HISTORICAL" : quote.kind !== "HISTORICAL"),
-  );
-  const supplierQuotes = new Set(
-    all
-      .filter((quote) => quote.kind === "QUOTE" && compatibleQuote(quote, item))
-      .map((quote) => quote.supplierId),
-  ).size;
-  /** "How it was priced", when the analyst hasn't chosen it. */
-  const basisFor = (quote: Quote): SourcingBasis | "" =>
-    basis ||
-    (quote.kind === "LTA"
-      ? "LTA"
-      : quote.kind === "HISTORICAL"
-        ? "HISTORICAL"
-        : quote.kind === "ESTIMATE"
-          ? "ESTIMATE"
-          : supplierQuotes > 1
-            ? "COMPETITIVE"
-            : "SINGLE_SOURCE");
-  const canEdit = data.user.role === "MANAGER" || bom.assigneeId === data.user.id;
-  return (
-    <Dialog
-      title="Compare sources"
-      description={`${item.partNumber} · Revision ${item.revision} · ${item.quantity} required units for ${bom.number}`}
-      onClose={onClose}
-      busy={busy}
-      wide
-    >
-      <div className="modal-body">
-        <div className="filter-bar">
-          <SlideGroup active={filter} className="segmented">
-            {[
-              ["current", "Quotes & Agreements"],
-              ["history", "PO History"],
-              ["all", "All"],
-            ].map(([id, title]) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={filter === id}
-                className={filter === id ? "selected" : ""}
-                onClick={() => setFilter(id)}
-              >
-                {title}
-              </button>
-            ))}
-          </SlideGroup>
-        </div>
-        {filter === "history" ? (
-          <PoHistoryPanel item={item} bom={bom} data={data} act={act} canEdit={canEdit} />
-        ) : null}
-        <div className="form-grid analysis-grid">
-          <Field
-            label="How it was priced"
-            optional
-            hint="Filled in from the price you pick when left blank."
-          >
-            <select
-              value={basis}
-              onChange={(event) => setBasis(event.target.value as SourcingBasis | "")}
-            >
-              <option value="">From the price picked</option>
-              {Object.entries(SOURCING_BASES).map(([value, text]) => (
-                <option key={value} value={value}>
-                  {text}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Note" optional hint="For example: lowest of 3 quotes.">
-            <input
-              maxLength={2000}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </Field>
-          <div className="full-span">
-            <Field
-              label="Supplier exceptions"
-              optional
-              hint="Anything the supplier excluded or changed. It goes in the BOM download."
-            >
-              <input
-                maxLength={2000}
-                value={exceptions}
-                onChange={(event) => setExceptions(event.target.value)}
-              />
-            </Field>
-          </div>
-        </div>
-        <div className="notice info">Currencies are never converted.</div>
-        {quotes.length ? (
-          <>
-            <div className="comparison-grid">
-              {quotes.map((quote) => {
-                const supplier = data.suppliers.find((row) => row.id === quote.supplierId);
-                const cost = quoteCost(quote, item.quantity);
-                const eligible =
-                  compatibleQuote(quote, item) &&
-                  supplier?.eligibility === "ELIGIBLE" &&
-                  cost !== null;
-                const selected = item.selectedQuoteId === quote.id;
-                return (
-                  <article
-                    className={`comparison-card${selected ? " is-selected" : ""}`}
-                    key={quote.id}
-                  >
-                    <header>
-                      <div className="comparison-labels">
-                        <Badge tone={undatedPrice(quote.kind) ? "amber" : "teal"}>
-                          {kindLabel(quote.kind)}
-                        </Badge>
-                        {item.recommendedQuoteId === quote.id ? (
-                          <Badge tone="blue">Recommended</Badge>
-                        ) : null}
-                      </div>
-                      <h3>{supplier?.name || "Unknown supplier"}</h3>
-                      <p>{quote.quoteNumber}</p>
-                    </header>
-                    <div className="comparison-price">
-                      <small>Total for {item.quantity} required units</small>
-                      <strong>{cost ? money(cost.total, cost.currency) : "N/A"}</strong>
-                      <span>
-                        {cost
-                          ? `${cost.purchasedQuantity} units after MOQ · ${money(cost.unitPrice, cost.currency, 6)} / unit`
-                          : "No applicable price range"}
-                      </span>
-                    </div>
-                    <div className="comparison-action">
-                      <button
-                        className={`button ${selected ? "secondary" : "teal"} full`}
-                        type="button"
-                        disabled={busy || !canEdit || !eligible || (selected ? !edited : carried)}
-                        onClick={() =>
-                          void save("selectSource", {
-                            bomItemId: item.id,
-                            quoteId: quote.id,
-                            expectedVersion: bom.version,
-                            reason: reason.trim(),
-                            sourcingBasis: basisFor(quote),
-                            analysisMethod: quote.kind === "LTA" ? "LTA_PRICE" : "",
-                            exceptionsNote: exceptions.trim(),
-                          })
-                        }
-                      >
-                        {selected
-                          ? edited
-                            ? "Save the analysis"
-                            : "Selected source"
-                          : quote.kind === "HISTORICAL"
-                            ? "Use this PO price"
-                            : quote.kind === "ESTIMATE"
-                              ? "Use this estimate"
-                              : "Select this source"}
-                      </button>
-                      {!selected && eligible && carried ? (
-                        <small className="source-warning">
-                          The notes above describe the current source. Update them for this one.
-                        </small>
-                      ) : null}
-                      {!eligible ? (
-                        <small className="source-warning">
-                          {supplier?.eligibility !== "ELIGIBLE"
-                            ? "Supplier is not eligible."
-                            : !compatibleQuote(quote, item)
-                              ? "Expired quote or revision / quality requirements do not match."
-                              : "Pricing does not cover this required quantity after MOQ."}
-                        </small>
-                      ) : null}
-                    </div>
-                    <QuoteFacts quote={quote} />
-                  </article>
-                );
-              })}
-            </div>
-          </>
-        ) : filter === "history" ? null : (
-          <EmptyState title="No quotes for this part yet" icon="quote" />
-        )}
-        {!canEdit ? (
-          <div className="notice warning">
-            Only the assigned owner or a manager can select a source. You can still compare the
-            evidence.
-          </div>
-        ) : null}
-        {error ? (
-          <div className="notice error" role="alert">
-            {error}
-          </div>
-        ) : null}
-      </div>
-      <footer className="modal-footer">
-        <span>Source changes invalidate the BOM’s prior review.</span>
-        <button type="button" className="button secondary" onClick={onClose} disabled={busy}>
-          Close comparison
-        </button>
-      </footer>
-    </Dialog>
-  );
-}
-
-function RfqDialog({ data, dialog, act, onClose }: Props) {
-  const entries = data.boms
-    .filter((bom) => bom.status !== "COMPLETE")
-    .flatMap((bom) =>
-      bom.items.filter((item) => item.sourceType === "BUY").map((item) => ({ item, bom })),
-    );
-  const primary = dialog.itemIds?.length
-    ? entries.filter((entry) => dialog.itemIds!.includes(entry.item.id))
-    : dialog.bomId
-      ? entries.filter((entry) => entry.bom.id === dialog.bomId)
-      : entries;
-  const partNumbers = new Set(primary.map((entry) => entry.item.partNumber));
-  const available = entries.filter((entry) => partNumbers.has(entry.item.partNumber));
-  const [selected, setSelected] = useState<Set<string>>(
-    new Set(primary.map((entry) => entry.item.id)),
-  );
-  const [audiences, setAudiences] = useState<Record<string, string[]>>(
-    Object.fromEntries(
-      available.map(({ item }) => [
-        item.id,
-        recommendSuppliers(data.suppliers, item.commodityCode).map((supplier) => supplier.id),
-      ]),
-    ),
-  );
-  const [quantities, setQuantities] = useState<Record<string, string>>(
-    Object.fromEntries(available.map(({ item }) => [item.id, item.quantity])),
-  );
-  const [search, setSearch] = useState("");
-  const { busy, error, save } = useSave(act, onClose);
-  const eligibleSuppliers = data.suppliers.filter(
-    (supplier) => supplier.eligibility === "ELIGIBLE",
-  );
-  const related = available.filter(
-    (entry) => !primary.some((row) => row.item.id === entry.item.id),
-  );
-  const existing = data.rfqs.filter(
-    (rfq) => rfq.status !== "CLOSED" && rfq.items.some((item) => partNumbers.has(item.partNumber)),
-  );
-  function toggleSupplier(itemId: string, supplierId: string) {
-    setAudiences((current) => ({
-      ...current,
-      [itemId]: (current[itemId] || []).includes(supplierId)
-        ? current[itemId].filter((id) => id !== supplierId)
-        : [...(current[itemId] || []), supplierId],
-    }));
-  }
-  return (
-    <Dialog
-      title="Prepare a supplier RFQ"
-      description="Choose demand lines, confirm the supplier audience for each line, then export a supplier-specific package."
-      onClose={onClose}
-      busy={busy}
-      wide
-    >
-      <FormShell
-        busy={busy}
-        error={error}
-        label={`Prepare RFQ · ${selected.size} lines`}
-        onClose={onClose}
-        onSubmit={(event) => {
-          event.preventDefault();
-          const input = values(event.currentTarget);
-          void save("prepareRfq", {
-            bomItemIds: [...selected],
-            supplierIdsByItem: Object.fromEntries(
-              [...selected].map((id) => [id, audiences[id] || []]),
-            ),
-            quantitiesByItem: Object.fromEntries(
-              [...selected].map((id) => [
-                id,
-                (quantities[id] || "").split(/[\s,]+/).filter(Boolean),
-              ]),
-            ),
-            responseDueDate: input.responseDueDate,
-            requestedValidThrough: input.requestedValidThrough,
-          });
-        }}
-      >
-        <div className="notice info">This saves an RFQ package. Nothing is emailed.</div>
-        {related.length ? (
-          <div className="notice warning">
-            <strong>
-              {related.length} related BOM line{related.length === 1 ? "" : "s"} need the same part.
-            </strong>{" "}
-            Review the proposal quantities below and include them if the supplier audience is
-            appropriate. Related lines are not selected automatically.
-          </div>
-        ) : null}
-        {existing.length ? (
-          <div className="notice info">
-            Existing packages:{" "}
-            {existing.map((rfq) => `${rfq.number} (${label(rfq.status)})`).join(", ")}.
-          </div>
-        ) : null}
-        <div className="form-section">
-          <div className="section-heading">
-            <span className="section-kicker">DEMAND &amp; SUPPLIER AUDIENCE</span>
-            <div className="button-row">
-              <button
-                type="button"
-                className="button secondary compact"
-                onClick={() => setSelected(new Set(available.map((entry) => entry.item.id)))}
-              >
-                Select all lines
-              </button>
-              <button
-                type="button"
-                className="button ghost compact"
-                onClick={() => setSelected(new Set())}
-              >
-                Clear
-              </button>
-            </div>
-          </div>
-          <div className="search-field supplier-search">
-            <Icon name="search" size={17} />
-            <input
-              placeholder="Search all eligible suppliers by name or commodity"
-              aria-label="Search RFQ suppliers"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </div>
-          {available.length ? (
-            available.map(({ item, bom }) => {
-              const checked = selected.has(item.id);
-              const proposal = data.proposals.find((row) => row.id === bom.proposalId);
-              const recommendations = recommendSuppliers(data.suppliers, item.commodityCode);
-              const visibleSuppliers = search.trim()
-                ? eligibleSuppliers.filter((supplier) =>
-                    [supplier.name, supplier.email, ...supplier.commodityCodes]
-                      .join(" ")
-                      .toLowerCase()
-                      .includes(search.toLowerCase()),
-                  )
-                : eligibleSuppliers.filter(
-                    (supplier) =>
-                      recommendations.some((row) => row.id === supplier.id) ||
-                      (audiences[item.id] || []).includes(supplier.id),
-                  );
-              return (
-                <section className={`rfq-demand-option${checked ? " checked" : ""}`} key={item.id}>
-                  <button
-                    type="button"
-                    className="demand-select"
-                    aria-pressed={checked}
-                    onClick={() =>
-                      setSelected((current) => {
-                        const next = new Set(current);
-                        if (next.has(item.id)) next.delete(item.id);
-                        else next.add(item.id);
-                        return next;
-                      })
-                    }
-                  >
-                    <span className="selection-box">
-                      {checked ? <Icon name="check" size={16} /> : null}
-                    </span>
-                    <span>
-                      <strong className="mono">
-                        {item.partNumber} · Rev {item.revision}
-                      </strong>
-                      <small>
-                        {proposal?.number} · {bom.number} ·{" "}
-                        {data.users.find((user) => user.id === bom.assigneeId)?.name ||
-                          "Unassigned"}
-                      </small>
-                    </span>
-                    <Badge>{item.quantity} units</Badge>
-                  </button>
-                  {checked ? (
-                    <div className="rfq-demand-details">
-                      <div className="form-grid">
-                        <Field label="Quantity scenarios" hint="Separate with commas.">
-                          <input
-                            aria-label={`Quantities for ${bom.number} ${item.partNumber}`}
-                            value={quantities[item.id] || ""}
-                            onChange={(event) =>
-                              setQuantities((current) => ({
-                                ...current,
-                                [item.id]: event.target.value,
-                              }))
-                            }
-                            required
-                          />
-                        </Field>
-                        <div className="rfq-requirements">
-                          <small>Manufacturer / MPN</small>
-                          <strong>
-                            {item.manufacturer || "N/A"} · {item.manufacturerPartNumber || "N/A"}
-                          </strong>
-                          <small>
-                            Quality requirements: {item.qualityClauses.join("; ") || "N/A"}
-                          </small>
-                        </div>
-                      </div>
-                      <div className="section-heading">
-                        <strong>
-                          Supplier audience{" "}
-                          <small>({audiences[item.id]?.length || 0} selected)</small>
-                        </strong>
-                        <small className="muted">Up to four commodity matches recommended</small>
-                      </div>
-                      <div className="supplier-choices">
-                        {visibleSuppliers.map((supplier) => (
-                          <button
-                            type="button"
-                            aria-pressed={(audiences[item.id] || []).includes(supplier.id)}
-                            className={`supplier-choice${(audiences[item.id] || []).includes(supplier.id) ? " selected" : ""}`}
-                            key={supplier.id}
-                            onClick={() => toggleSupplier(item.id, supplier.id)}
-                          >
-                            <span className="selection-box">
-                              {(audiences[item.id] || []).includes(supplier.id) ? (
-                                <Icon name="check" size={13} />
-                              ) : null}
-                            </span>
-                            <span>
-                              <strong>{supplier.name}</strong>
-                              <small>
-                                {recommendations.some((row) => row.id === supplier.id)
-                                  ? `Recommended · ${label(supplier.strategy)}`
-                                  : "Eligible supplier"}
-                              </small>
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                      {!visibleSuppliers.length ? (
-                        <p className="field-hint">
-                          {eligibleSuppliers.length
-                            ? "No commodity matches. Search above to choose any eligible supplier."
-                            : "No eligible suppliers. A manager must verify supplier eligibility before RFQ preparation."}
-                        </p>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </section>
-              );
-            })
-          ) : (
-            <EmptyState
-              title="No active Buy lines"
-              detail="Add Buy components to an active BOM before preparing an RFQ."
-              icon="send"
-            />
-          )}
-        </div>
-        <div className="form-section">
-          <span className="section-kicker">RESPONSE &amp; VALIDITY</span>
-          <div className="form-grid">
-            <Field label="Supplier response due">
-              <input
-                type="date"
-                name="responseDueDate"
-                min={isoDay()}
-                defaultValue={isoDay(7)}
-                required
-              />
-            </Field>
-            <Field label="Requested quote valid through">
-              <input
-                type="date"
-                name="requestedValidThrough"
-                min={isoDay()}
-                defaultValue={isoDay(90)}
-                required
-              />
-            </Field>
-          </div>
-        </div>
-      </FormShell>
     </Dialog>
   );
 }
@@ -1863,7 +1400,7 @@ function ReviewDialog({ data, dialog, act, onClose }: Props) {
   if (!bom || !review) return null;
   return (
     <Dialog
-      title={`Review ${bom.number}`}
+      title={`Review ${bom.number} ${bom.name}`}
       description={`Independent material review · BOM version ${review.bomVersion}`}
       onClose={onClose}
       busy={busy}
@@ -1925,227 +1462,6 @@ function ReviewDialog({ data, dialog, act, onClose }: Props) {
             }
           />
         </Field>
-      </FormShell>
-    </Dialog>
-  );
-}
-
-function SupplierDialog({ data, dialog, act, onClose }: Props) {
-  const supplier = data.suppliers.find((row) => row.id === dialog.supplierId);
-  const { busy, error, save } = useSave(act, onClose);
-  // What the form opened with, so a save from an outdated form is refused instead of undoing a newer decision.
-  const [opened] = useState(
-    () =>
-      supplier && {
-        eligibility: supplier.eligibility,
-        exclusionResult: supplier.exclusionResult,
-        exclusionCheckedOn: supplier.exclusionCheckedOn,
-      },
-  );
-  return (
-    <Dialog
-      title={supplier ? `Manage ${supplier.name}` : "Add a supplier"}
-      description="Record contact details and local eligibility evidence. This does not modify an enterprise approved supplier list."
-      onClose={onClose}
-      busy={busy}
-    >
-      <FormShell
-        busy={busy}
-        error={error}
-        label={supplier ? "Save supplier assessment" : "Add supplier"}
-        onClose={onClose}
-        onSubmit={(event) => {
-          event.preventDefault();
-          const input = values(event.currentTarget);
-          const form = new FormData(event.currentTarget);
-          void save(supplier ? "updateSupplier" : "createSupplier", {
-            businessSize: input.businessSize,
-            socioeconomic: form.getAll("socioeconomic").map(String),
-            uei: inputText(input.uei),
-            naics: inputText(input.naics),
-            statusSource: inputText(input.statusSource),
-            statusVerifiedOn: inputText(input.statusVerifiedOn) || null,
-            exclusionResult: input.exclusionResult || "NOT_CHECKED",
-            exclusionCheckedOn: inputText(input.exclusionCheckedOn) || null,
-            exclusionReference: inputText(input.exclusionReference),
-            ...(supplier
-              ? {
-                  supplierId: supplier.id,
-                  eligibility: input.eligibility,
-                  strategy: input.strategy,
-                  expected: opened,
-                }
-              : { name: inputText(input.name), email: inputText(input.email) }),
-            commodityCodes: strings(input.commodityCodes),
-            evidenceNote: inputText(input.evidenceNote),
-          });
-        }}
-      >
-        <div className="form-grid">
-          {!supplier ? (
-            <>
-              <Field label="Supplier name">
-                <input name="name" required autoFocus maxLength={200} />
-              </Field>
-              <Field label="Contact email">
-                <input name="email" type="email" required maxLength={254} />
-              </Field>
-            </>
-          ) : (
-            <>
-              <Field label="Local RFQ eligibility">
-                <select name="eligibility" defaultValue={supplier.eligibility}>
-                  <option value="NOT_VERIFIED">Not verified</option>
-                  <option value="ELIGIBLE">Eligible for RFQ preparation</option>
-                  <option value="ON_HOLD">On hold — block sourcing</option>
-                </select>
-              </Field>
-              <Field label="Supplier strategy">
-                <select name="strategy" defaultValue={supplier.strategy}>
-                  <option value="GROW">Grow</option>
-                  <option value="MAINTAIN">Maintain</option>
-                  <option value="EXIT">Exit</option>
-                </select>
-              </Field>
-            </>
-          )}
-          <div className="full-span">
-            <Field label="Commodity codes" optional hint="Separate with commas.">
-              <input
-                name="commodityCodes"
-                defaultValue={supplier?.commodityCodes.join(", ")}
-                maxLength={2000}
-                placeholder="Code A, Code B"
-              />
-            </Field>
-          </div>
-          <fieldset className="full-span supplier-status">
-            <legend>Exclusion check</legend>
-            <p className="field-hint">
-              Check SAM.gov for active exclusions before relying on this supplier (FAR 9.405), and
-              record the result.
-            </p>
-            <div className="form-grid three-col">
-              <Field label="Result">
-                <select
-                  name="exclusionResult"
-                  defaultValue={supplier?.exclusionResult ?? "NOT_CHECKED"}
-                >
-                  <option value="NOT_CHECKED">Not checked</option>
-                  <option value="NO_EXCLUSIONS">No active exclusions</option>
-                  <option value="ACTIVE_EXCLUSION">Active exclusion found</option>
-                </select>
-              </Field>
-              <Field label="Checked on" optional>
-                <input
-                  name="exclusionCheckedOn"
-                  type="date"
-                  defaultValue={supplier?.exclusionCheckedOn ?? ""}
-                  max={isoDay()}
-                />
-              </Field>
-              <Field label="Record of the check" optional>
-                <input
-                  name="exclusionReference"
-                  defaultValue={supplier?.exclusionReference}
-                  maxLength={500}
-                  placeholder="Where the search result is filed"
-                />
-              </Field>
-            </div>
-          </fieldset>
-          <fieldset className="full-span supplier-status">
-            <legend>Size and socioeconomic status</legend>
-            <p className="field-hint">
-              Used for the small business subcontracting plan. Record what the supplier represents
-              in SAM.gov for the NAICS code that fits the work, or its SBA certification. Without a
-              size, the supplier is counted as large.
-            </p>
-            <div className="form-grid">
-              <Field label="Business size">
-                <select name="businessSize" defaultValue={supplier?.businessSize ?? "UNKNOWN"}>
-                  <option value="UNKNOWN">Not recorded</option>
-                  <option value="SMALL">Small business</option>
-                  <option value="OTHER_THAN_SMALL">Other than small (large)</option>
-                </select>
-              </Field>
-              <Field label="NAICS code" optional hint="The size standard the status is based on.">
-                <input
-                  name="naics"
-                  defaultValue={supplier?.naics}
-                  maxLength={6}
-                  inputMode="numeric"
-                  pattern="\d{6}"
-                  placeholder="6 digits"
-                />
-              </Field>
-            </div>
-            <div className="checkbox-grid" role="group" aria-label="Socioeconomic status">
-              {SOCIOECONOMIC.map((status) => (
-                <label key={status} className="checkbox-line">
-                  <input
-                    type="checkbox"
-                    name="socioeconomic"
-                    value={status}
-                    defaultChecked={supplier?.socioeconomic.includes(status)}
-                  />
-                  {SOCIOECONOMIC_LABELS[status]}
-                </label>
-              ))}
-            </div>
-            <div className="form-grid">
-              <Field label="UEI" optional hint="SAM.gov Unique Entity ID, 12 characters.">
-                <input
-                  name="uei"
-                  defaultValue={supplier?.uei}
-                  maxLength={12}
-                  pattern="[A-Za-z0-9]{12}"
-                  autoComplete="off"
-                />
-              </Field>
-              <Field label="Status checked on" optional>
-                <input
-                  name="statusVerifiedOn"
-                  type="date"
-                  defaultValue={supplier?.statusVerifiedOn ?? ""}
-                  max={isoDay()}
-                />
-              </Field>
-              <div className="full-span">
-                <Field label="Where the status comes from" optional hint="For example: SAM.gov.">
-                  <input
-                    name="statusSource"
-                    defaultValue={supplier?.statusSource}
-                    maxLength={500}
-                  />
-                </Field>
-              </div>
-            </div>
-          </fieldset>
-          <div className="full-span">
-            <Field label="Verification evidence / reference">
-              <textarea
-                name="evidenceNote"
-                defaultValue={supplier?.evidenceNote}
-                rows={3}
-                maxLength={2000}
-                minLength={5}
-                required
-                placeholder="Record checks performed and the authoritative approval reference"
-              />
-            </Field>
-          </div>
-        </div>
-        {!supplier ? (
-          <div className="notice info">
-            New suppliers need a manager&apos;s eligibility check before RFQs.
-          </div>
-        ) : (
-          <div className="notice warning">
-            Changing eligibility can make previously selected pricing inapplicable and invalidate
-            completion. Recheck affected BOMs.
-          </div>
-        )}
       </FormShell>
     </Dialog>
   );

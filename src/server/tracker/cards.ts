@@ -170,7 +170,7 @@ export async function reopenBoms(tx: Tx, user: User, proposalId: string, number:
       tx,
       [bom.assigneeId],
       "BOM reopened",
-      `${number} is active again, so ${bom.number} needs current pricing and a new review.`,
+      `${number} is active again, so ${bom.name} needs current pricing and a new review.`,
       bom.id,
     );
   }
@@ -187,6 +187,11 @@ export async function claimOpenBoms(tx: Tx, proposalId: string, assigneeId: stri
     data: { assigneeId, version: { increment: 1 } },
   });
   return children.map((child) => child.id);
+}
+
+/** BOMs carry their proposal's number, so they follow when it changes. */
+export async function renumberBoms(tx: Tx, proposalId: string, from: string, to: string) {
+  await tx.bom.updateMany({ where: { proposalId, number: from }, data: { number: to } });
 }
 
 /**

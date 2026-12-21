@@ -41,7 +41,7 @@ export type Request = (path: string, init?: RequestInit) => Promise<Response>;
 
 export class WorkbenchRepository implements DataRepository {
   readonly kind = "remote" as const;
-  readonly label = "Proposal Workbench";
+  readonly label = "B&P Workbench";
   private token = "";
   /** Every record as the server last had it, and as this browser shows it. */
   private saved = new Map<string, Stored>();

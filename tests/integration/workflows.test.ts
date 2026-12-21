@@ -1,3 +1,5 @@
+import type { RfqEmail } from "../../src/domain/rfqEmail";
+import { DEFAULT_SOURCING_RULES } from "../../src/shared/sourcingRules";
 import { randomUUID } from "node:crypto";
 import type { User } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -75,7 +77,6 @@ async function scenario(
     "createBom",
     {
       proposalId,
-      number: `${context.tag}-B-${suffix}`,
       name: "Synthetic test configuration",
       quantity,
     },
@@ -301,13 +302,11 @@ describe("trusted B&P service workflows", () => {
     );
     const rfq = await db.rfq.findUniqueOrThrow({ where: { id: rfqId }, include: { items: true } });
     expect(rfq.items[0].quantities).toEqual(["10", "25"]);
-    const exported = await action(context.analyst, "exportRfq", {
-      rfqId,
-      expectedVersion: rfq.version,
-    });
-    expect(exported.message).toContain("does not mean");
-    expect(exported.data?.content).toContain("10 | 25");
-    expect(exported.data?.content).not.toContain('"35"');
+    const exported = await action(context.analyst, "exportRfq", { rfqId });
+    const [email] = exported.data?.emails as RfqEmail[];
+    expect(email.lines[0].quantities).toEqual(["10", "25"]);
+    expect(email.to).toHaveLength(1);
+    expect(email.askReturnDate).toBe(false);
     const quoteId = await quote(supplierId, partNumber);
     const original = await db.quote.findUniqueOrThrow({ where: { id: quoteId } });
     await source(context.analyst, bomId, itemId!, quoteId);
@@ -357,7 +356,6 @@ describe("trusted B&P service workflows", () => {
       "createBom",
       {
         proposalId,
-        number: `${context.tag}-B-PRESERVE`,
         name: "Teammate-owned configuration",
         quantity: "25",
       },
@@ -452,7 +450,7 @@ describe("trusted B&P service workflows", () => {
     const rfqId = await preparedRfq(context.analyst, [first.itemId!], {
       [first.itemId!]: [sourceA],
     });
-    await action(context.analyst, "exportRfq", { rfqId, expectedVersion: 1 });
+    await action(context.analyst, "exportRfq", { rfqId });
     expect(await preparedRfq(context.peer, [second.itemId!], { [second.itemId!]: [sourceA] })).toBe(
       rfqId,
     );
@@ -482,17 +480,16 @@ describe("trusted B&P service workflows", () => {
     expect(originalAudience.supplierIds).toEqual([sourceA]);
     const exported = await action(context.peer, "exportRfq", {
       rfqId: alternateAudienceId,
-      expectedVersion: 1,
     });
-    const files = exported.data?.files as { supplierId: string; content: string }[];
+    const files = exported.data?.emails as (RfqEmail & { supplierId: string })[];
     expect(files).toHaveLength(1);
     expect(files[0].supplierId).toBe(sourceB);
     const firstProposal = await db.proposal.findUniqueOrThrow({ where: { id: first.proposalId } });
     const secondProposal = await db.proposal.findUniqueOrThrow({
       where: { id: second.proposalId },
     });
-    expect(files[0].content).toContain(secondProposal.number);
-    expect(files[0].content).not.toContain(firstProposal.number);
+    expect(files[0].proposals).toEqual([secondProposal.number]);
+    expect(files[0].proposals).not.toContain(firstProposal.number);
     expect(
       await db.notification.count({
         where: { userId: context.analyst.id, entityId: rfqId, title: "Shared RFQ updated" },
@@ -522,9 +519,9 @@ describe("trusted B&P service workflows", () => {
       revision: "AB",
       qualityClauses: ["QC-OTHER"],
     });
-    await expect(
-      action(context.analyst, "exportRfq", { rfqId, expectedVersion: 1 }),
-    ).rejects.toThrow("changed revision or quality");
+    await expect(action(context.analyst, "exportRfq", { rfqId })).rejects.toThrow(
+      "changed on its BOM",
+    );
     expect((await db.rfq.findUniqueOrThrow({ where: { id: rfqId } })).status).toBe("DRAFT");
     const newRfqId = await preparedRfq(context.analyst, [itemId!], { [itemId!]: [supplierId] });
     expect(newRfqId).not.toBe(rfqId);
@@ -554,9 +551,9 @@ describe("trusted B&P service workflows", () => {
     await expect(
       preparedRfq(context.analyst, [itemId!], { [itemId!]: [supplierId] }),
     ).rejects.toThrow("eligible");
-    await expect(
-      action(context.analyst, "exportRfq", { rfqId, expectedVersion: 1 }),
-    ).rejects.toThrow("no longer eligible");
+    await expect(action(context.analyst, "exportRfq", { rfqId })).rejects.toThrow(
+      "no longer eligible",
+    );
     expect(
       await db.notification.count({
         where: {
@@ -658,18 +655,6 @@ describe("trusted B&P service workflows", () => {
     );
   });
 
-  it("produces supplier-specific CSV exports with formula-leading cells neutralized", async () => {
-    const number = `=FORMULA-${context.tag}`;
-    const { itemId } = await scenario(context.analyst, "10", `${context.tag}-PART`, {
-      proposalNumber: number,
-    });
-    const supplierId = await eligibleSupplier("SourceA");
-    const rfqId = await preparedRfq(context.analyst, [itemId!], { [itemId!]: [supplierId] });
-    const result = await action(context.analyst, "exportRfq", { rfqId, expectedVersion: 1 });
-    expect(result.data?.content).toContain(`"'${number}"`);
-    expect(result.data?.content).not.toContain(`,"${number}",`);
-  });
-
   it("preserves nested Make/Buy structure and rolls back invalid hierarchy edits", async () => {
     const { bomId, itemId, partNumber } = await scenario();
     const assemblyId = await addItem(context.analyst, bomId, {
@@ -686,11 +671,34 @@ describe("trusted B&P service workflows", () => {
       parentId: nestedId,
       quantity: "20",
     });
-    const version = await bomVersion(bomId);
+    // A Buy part can hold parts. Bought whole, they come with it; split, they're quoted.
+    const insideId = await addItem(context.analyst, bomId, {
+      partNumber: `${context.tag}-INSIDE`,
+      parentId: itemId!,
+    });
+    const role = async (id: string) =>
+      (await workspace(context.analyst)).boms
+        .find((value) => value.id === bomId)!
+        .items.find((value) => value.id === id)!.role;
+    expect(await role(insideId)).toBe("INCLUDED");
     await expect(
-      addItem(context.analyst, bomId, { partNumber: `${context.tag}-INVALID`, parentId: itemId! }),
-    ).rejects.toThrow("Only a Make assembly");
-    expect(await bomVersion(bomId)).toBe(version);
+      preparedRfq(context.analyst, [insideId], { [insideId]: [await eligibleSupplier("IN")] }),
+    ).rejects.toThrow();
+    await action(context.analyst, "setMakeBuy", {
+      bomId,
+      itemId,
+      expectedVersion: await bomVersion(bomId),
+      sourceType: "BUY",
+      buyComponents: true,
+    });
+    expect([await role(itemId!), await role(insideId)]).toEqual(["COMPONENTS", "QUOTED"]);
+    await action(context.analyst, "removeBomItem", {
+      bomId,
+      itemId: insideId,
+      expectedVersion: await bomVersion(bomId),
+    });
+    expect(await db.bomItem.count({ where: { id: insideId } })).toBe(0);
+    const version = await bomVersion(bomId);
     await expect(
       action(context.analyst, "updateBomItem", {
         bomId,
@@ -708,6 +716,124 @@ describe("trusted B&P service workflows", () => {
     expect(bom.items.find((value) => value.id === childId)?.level).toBe(2);
     expect(bom.items.find((value) => value.id === itemId)?.partNumber).toBe(partNumber);
     expect(bom.completion).toBe(0);
+  });
+
+  it("copies a BOM as a revision, keeps the original, and refuses a name twice", async () => {
+    const { proposalId, bomId, itemId, partNumber } = await scenario();
+    const number = (await db.proposal.findUniqueOrThrow({ where: { id: proposalId } })).number;
+    const childId = await addItem(context.analyst, bomId, {
+      partNumber: `${context.tag}-CHILD`,
+      parentId: itemId!,
+    });
+    const quoteId = await quote(await eligibleSupplier("SourceA"), partNumber);
+    await source(context.analyst, bomId, itemId!, quoteId);
+    const before = await db.bomItem.findMany({ where: { bomId }, orderBy: { position: "asc" } });
+    const copyId = await idAction(
+      context.analyst,
+      "copyBom",
+      { bomId, name: "Base Revision 2" },
+      "bomId",
+    );
+    const [original, copy] = await Promise.all(
+      [bomId, copyId].map((id) => db.bom.findUniqueOrThrow({ where: { id } })),
+    );
+    expect([original.number, copy.number]).toEqual([number, number]);
+    expect(copy.status).toBe("SOURCING");
+    const items = await db.bomItem.findMany({
+      where: { bomId: copyId },
+      orderBy: { position: "asc" },
+    });
+    expect(items.map((item) => item.partNumber)).toEqual(before.map((item) => item.partNumber));
+    const top = items.find((item) => item.partNumber === partNumber)!;
+    expect(top.selectedQuoteId).toBe(quoteId);
+    expect(items.find((item) => item.parentId)!.parentId).toBe(top.id);
+    // Removing the copy's assembly takes what's under it, and leaves the original alone.
+    await action(context.analyst, "removeBomItem", {
+      bomId: copyId,
+      itemId: top.id,
+      expectedVersion: await bomVersion(copyId),
+    });
+    expect(await db.bomItem.count({ where: { bomId: copyId } })).toBe(0);
+    expect(await db.bomItem.count({ where: { id: { in: [itemId!, childId] } } })).toBe(2);
+    await expect(
+      action(context.analyst, "copyBom", { bomId, name: "base revision 2" }),
+    ).rejects.toThrow("already has a BOM named");
+    await expect(
+      action(context.peer, "copyBom", { bomId, name: "Someone else's" }),
+    ).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("lets any teammate change a supplier's contacts and takes holds from the ERP", async () => {
+    const supplierId = await eligibleSupplier("CONTACT");
+    await action(context.peer, "updateSupplierContact", {
+      supplierId,
+      email: "Quotes@Example.invalid",
+      contactName: "Synthetic Contact",
+      extraEmails: ["second@example.invalid", "second@example.invalid"],
+      ccEmails: ["copy@example.invalid"],
+      commodityCodes: ["TEST"],
+    });
+    expect(await db.supplier.findUniqueOrThrow({ where: { id: supplierId } })).toMatchObject({
+      email: "quotes@example.invalid",
+      extraEmails: ["second@example.invalid"],
+      ccEmails: ["copy@example.invalid"],
+      eligibility: "ELIGIBLE",
+    });
+    // Matched by ERP number, so this one goes on hold there and becomes the ERP's to change.
+    await db.supplier.update({ where: { id: supplierId }, data: { erpId: "DEMO-V109" } });
+    await action(context.analyst, "syncSuppliers", {});
+    const held = await db.supplier.findUniqueOrThrow({ where: { id: supplierId } });
+    expect(held).toMatchObject({ eligibility: "ON_HOLD", businessSize: "SMALL" });
+    expect(held.holdReason).not.toBe("");
+    expect(held.ccEmails).toEqual(["copy@example.invalid"]);
+    await expect(
+      action(context.manager, "updateSupplier", {
+        supplierId,
+        eligibility: "ELIGIBLE",
+        strategy: "MAINTAIN",
+        commodityCodes: ["TEST"],
+        evidenceNote: "Trying to clear an ERP hold here.",
+      }),
+    ).rejects.toThrow("come from the ERP");
+  });
+
+  it("removes expired quotes no BOM uses after the keeping time, and only managers set it", async () => {
+    const { bomId, itemId, partNumber } = await scenario();
+    const supplierId = await eligibleSupplier("SourceA");
+    const [usedId, unusedId] = [
+      await quote(supplierId, partNumber),
+      await quote(supplierId, partNumber),
+    ];
+    await source(context.analyst, bomId, itemId!, usedId);
+    await db.quote.updateMany({
+      where: { id: { in: [usedId, unusedId] } },
+      data: { receivedAt: new Date("2024-01-01"), validThrough: new Date("2024-06-01") },
+    });
+    const key = { collection_id: { collection: "workbench", id: "sourcingRules" } };
+    const saved = await db.trackerRecord.findUnique({ where: key });
+    const rules = { ...DEFAULT_SOURCING_RULES, company: "Synthetic Co" };
+    try {
+      await expect(action(context.analyst, "saveSourcingRules", rules)).rejects.toMatchObject({
+        status: 403,
+      });
+      await action(context.manager, "saveSourcingRules", rules);
+      expect((await workspace(context.analyst)).sourcingRules.company).toBe("Synthetic Co");
+      expect(await db.quote.count({ where: { id: usedId } })).toBe(1);
+      expect(await db.quote.count({ where: { id: unusedId } })).toBe(0);
+      expect(
+        await db.auditEntry.count({
+          where: { userId: context.manager.id, action: "OLD_QUOTES_REMOVED" },
+        }),
+      ).toBe(1);
+    } finally {
+      await db.trackerRecord.deleteMany({
+        where: { collection: "workbench", id: "sourcingRules" },
+      });
+      if (saved)
+        await db.trackerRecord.create({
+          data: { collection: saved.collection, id: saved.id, value: saved.value! },
+        });
+    }
   });
 
   it("records the audit timeline, price analysis and exclusion check, and snapshots one proposal", async () => {
@@ -908,7 +1034,6 @@ describe("trusted B&P service workflows", () => {
       "createBom",
       {
         proposalId,
-        number: `${context.tag}-B2-${randomUUID().slice(0, 6)}`,
         name: "Full rate",
         quantity: "50",
       },
@@ -1165,7 +1290,6 @@ describe("trusted B&P service workflows", () => {
     await expect(
       action(context.analyst, "createBom", {
         proposalId,
-        number: `${context.tag}-PULL-BAD`,
         name: "Pulled",
         quantity: "2",
         lines: [line(sub, { parentIndex: 1, quantity: "4" }), line(top, { parentIndex: null })],
@@ -1176,7 +1300,6 @@ describe("trusted B&P service workflows", () => {
       "createBom",
       {
         proposalId,
-        number: `${context.tag}-PULL`,
         name: "Pulled",
         quantity: "2",
         pulledFrom: "ERP BOMs",

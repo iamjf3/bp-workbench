@@ -1438,13 +1438,13 @@ body {
   }
   /* Fits the 1280px layout without a sideways scroll; narrower screens scroll the table. */
   .bom-table {
-    min-width: 960px;
+    min-width: 920px;
   }
   .bom-table th:first-child {
-    width: 32%;
+    width: 28%;
   }
   .bom-table th:last-child {
-    width: 30%;
+    width: 24%;
     text-align: right;
   }
   .part-cell {
@@ -1453,6 +1453,16 @@ body {
     align-items: center;
     min-width: 250px;
     box-sizing: content-box;
+  }
+  .bom-table .part-cell {
+    min-width: 200px;
+  }
+  .bom-table .source-coverage {
+    min-width: 130px;
+    overflow-wrap: normal;
+  }
+  .bom-table .source-coverage .badge {
+    white-space: normal;
   }
   .part-cell small {
     display: block;
@@ -1500,7 +1510,7 @@ body {
     white-space: nowrap;
   }
   .line-actions {
-    min-width: 240px;
+    min-width: 232px;
     justify-content: flex-end;
   }
 
@@ -3483,5 +3493,531 @@ dialog.modal.is-closing::backdrop {
 .po-history td:nth-child(1),
 .po-history td:nth-child(3),
 .po-history td:nth-child(4) {
+  white-space: nowrap;
+}
+
+/* Prices are typed. The up and down arrows only got in the way. */
+input[type="number"] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+/* Dropdown lists in the app's own style, where the browser allows it (Edge and Chrome). */
+@supports (appearance: base-select) {
+  select:not(.bpt select),
+  select:not(.bpt select)::picker(select) {
+    appearance: base-select;
+  }
+  select:not(.bpt select) {
+    display: flex;
+    align-items: center;
+  }
+  select:not(.bpt select)::picker-icon {
+    display: none;
+  }
+  select:not(.bpt select)::picker(select) {
+    margin-top: 4px;
+    padding: 5px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+    font: 400 var(--fs-md) var(--font-ui);
+    color: var(--ink);
+  }
+  select:not(.bpt select) option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 36px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  select:not(.bpt select) option:is(:hover, :focus-visible) {
+    background: var(--surface-2);
+    outline: none;
+  }
+  select:not(.bpt select) option:checked {
+    font-weight: 650;
+  }
+  select:not(.bpt select) option::checkmark {
+    order: 1;
+    margin-left: auto;
+    color: var(--brand);
+  }
+  select:not(.bpt select) option:disabled {
+    color: var(--faint);
+  }
+}
+
+/* Make or buy, right on the BOM line. */
+.bom-table select.make-buy {
+  width: auto;
+  min-width: 126px;
+  height: 34px;
+  padding-left: 12px;
+  border-radius: 999px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  background-color: var(--teal-soft);
+  border-color: transparent;
+  color: var(--teal);
+}
+.bom-table select.make-buy[data-value="MAKE"] {
+  background-color: var(--warn-soft);
+  color: var(--warn-text);
+}
+.bom-table select.make-buy[data-value="PARTS"] {
+  background-color: var(--info-soft);
+  color: var(--info-text);
+}
+.bom-table .included-row td {
+  background: var(--surface-2);
+}
+.bom-table .included-row .part-cell strong {
+  color: var(--muted);
+}
+.remove-line {
+  color: var(--muted);
+}
+.remove-line:hover {
+  color: var(--bad);
+}
+.make-buy-advice {
+  margin: var(--sp-4) var(--panel-x);
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, var(--line));
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  font-size: var(--fs-sm);
+}
+.make-buy-advice:not([open]) {
+  border-color: var(--line);
+  background: var(--surface-2);
+}
+.make-buy-advice summary {
+  font-weight: 650;
+  cursor: pointer;
+}
+.make-buy-advice ul {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.make-buy-advice li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+/* Proposals grouped by when their quotes are due. */
+.due-item {
+  display: grid;
+  gap: var(--sp-3);
+}
+.due-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: var(--sp-3);
+  font: 650 var(--fs-xl) / 1.2 var(--font-display);
+}
+.due-heading span {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--ink-2);
+  font: 650 var(--fs-xs) / 1.4 var(--font-ui);
+}
+.due-item:first-of-type .due-heading {
+  margin-top: 0;
+}
+.due-item {
+  --due: var(--line-strong);
+  --due-text: var(--ink-2);
+}
+.due-item:has(.is-overdue) {
+  --due: var(--bad);
+  --due-text: var(--bad-text);
+}
+.due-item:has(.is-week) {
+  --due: #d9820f;
+  --due-text: var(--warn-text);
+}
+.due-item:has(.is-month) {
+  --due: var(--info);
+  --due-text: var(--info-text);
+}
+.due-item:has(.is-done) {
+  --due: var(--good);
+  --due-text: var(--good-text);
+}
+.due-heading {
+  color: var(--due-text);
+}
+.panel.proposal-group {
+  border: 1px solid var(--line-strong);
+  border-left: 5px solid var(--due);
+  box-shadow: var(--shadow-sm);
+}
+.proposal-group-header .due-date {
+  flex: none;
+  min-width: 84px;
+  padding-right: var(--sp-4);
+  border-right: 1px solid var(--line);
+  line-height: 1.2;
+}
+.due-date > * {
+  display: block;
+}
+.due-date small {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.due-date strong {
+  font: 650 var(--fs-xl) / 1.15 var(--font-display);
+  white-space: nowrap;
+}
+.due-date span {
+  color: var(--due-text);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.proposal-group-header .proposal-title {
+  flex: 1;
+  text-align: left;
+}
+
+/* Each part of the menu has its own color. */
+[data-section="Work"] {
+  --section: #2f6fb5;
+}
+[data-section="Sourcing"] {
+  --section: #0a7a70;
+}
+[data-section="Manage"] {
+  --section: #7a4bb8;
+}
+.sidebar .sidebar-caption[data-section] {
+  color: var(--section);
+}
+.sidebar .nav-item[data-section] svg {
+  color: var(--section);
+}
+.sidebar .nav-item[data-section].active {
+  color: var(--section);
+}
+.sidebar .nav-indicator[data-section] {
+  background: color-mix(in srgb, var(--section) 9%, var(--surface));
+  box-shadow: inset 3px 0 0 var(--section);
+}
+.topbar-date {
+  margin-left: auto;
+  color: var(--chrome-text);
+  font-size: var(--fs-sm);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.topbar .topbar-date + .topbar-actions {
+  margin-left: var(--sp-4);
+}
+.brand-amp {
+  color: #ff5a70;
+  font-weight: 700;
+}
+@media (max-width: 860px) {
+  .topbar-date {
+    display: none;
+  }
+  .topbar .topbar-date + .topbar-actions {
+    margin-left: auto;
+  }
+}
+
+/* Compare sources: a row per cost, a column per price. Fewer columns, larger type. */
+.compare-table {
+  --size: 15px;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--size);
+  font-variant-numeric: tabular-nums;
+}
+.compare-table.columns-1 {
+  --size: 19px;
+}
+.compare-table.columns-2 {
+  --size: 17px;
+}
+.compare-table :is(th, td) {
+  padding: 0.62em 0.9em;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.compare-table tbody th {
+  width: 1%;
+  min-width: 150px;
+  color: var(--muted);
+  font-size: 0.88em;
+  font-weight: 550;
+}
+.compare-table :is(td, thead th) {
+  min-width: 170px;
+  border-left: 1px solid var(--line);
+}
+.compare-table :is(thead, .compare-actions) td:first-child {
+  min-width: 0;
+  border-left: 0;
+}
+.compare-table thead :is(th, td) {
+  border-bottom: 2px solid var(--line-strong);
+}
+.compare-table thead strong {
+  display: block;
+  font: 650 1.2em/1.2 var(--font-display);
+}
+.compare-table thead small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+.compare-table .comparison-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.compare-table .is-selected {
+  background: var(--teal-soft);
+}
+.compare-table .compare-total :is(th, td) {
+  border-top: 2px solid var(--line-strong);
+  border-bottom: 2px solid var(--line-strong);
+  color: var(--ink);
+}
+.compare-table .compare-total strong {
+  font: 650 1.5em/1.1 var(--font-display);
+  color: var(--teal);
+}
+.compare-table .compare-actions :is(th, td) {
+  border-bottom: 0;
+}
+
+/* Requesting quotes. */
+.rfq-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-6);
+  align-items: start;
+}
+.rfq-dates > :last-child:not(.field) {
+  margin-top: 24px;
+}
+.rfq-dates > .field {
+  flex: 0 1 190px;
+}
+.rfq-return {
+  display: grid;
+  gap: 8px;
+}
+.rfq-return .field {
+  max-width: 220px;
+}
+.email-preview {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.email-preview summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.email-preview p {
+  margin: 10px 0;
+}
+.rfq-line-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--sp-3) var(--sp-5);
+  margin-bottom: var(--sp-4);
+  font-size: var(--fs-sm);
+}
+.rfq-line-facts > span > :is(small, strong, .stock-links) {
+  display: block;
+}
+.rfq-line-facts > span > small {
+  color: var(--muted);
+}
+.stock-links a {
+  margin-right: 8px;
+}
+.draft-list {
+  display: grid;
+  margin: 0 0 var(--sp-4);
+  padding: 0;
+  list-style: none;
+}
+.draft-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.draft-list small {
+  display: block;
+  color: var(--muted);
+}
+.rfq-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.rfq-link + .rfq-link {
+  margin-top: 8px;
+}
+.rfq-link small {
+  display: block;
+  color: var(--muted);
+}
+
+.dialog-tabs {
+  padding: var(--sp-4) var(--panel-x, 24px) 0;
+}
+.email-list {
+  align-content: start;
+}
+.email-list > span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.email-list small {
+  color: var(--muted);
+}
+.email-list > .button {
+  align-self: start;
+}
+.field-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.email-row {
+  display: flex;
+  gap: 4px;
+}
+.name-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.name-chip {
+  padding: 5px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.name-chip.selected {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: white;
+}
+.rules-email {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--sp-6);
+}
+.email-sample {
+  align-self: start;
+  padding: var(--sp-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.email-sample small {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--muted);
+}
+.email-sample p {
+  margin-top: 12px;
+}
+.long-lead-rule {
+  margin: 0;
+  padding: 0 0 var(--sp-4);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+}
+@media (max-width: 860px) {
+  .rules-email {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.rules-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.badge.green {
+  background: var(--good-soft);
+  color: var(--good-text);
+}
+.badge.red {
+  background: var(--bad-soft);
+  color: var(--bad-text);
+}
+
+/* The team's sourcing settings use the dialogs' form layout on a page. */
+.rules-fields .form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-4) var(--sp-5);
+}
+.rules-fields .form-grid.three-col {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.long-lead-rule > .button {
+  margin-top: var(--sp-3);
+}
+@media (max-width: 860px) {
+  .rules-fields .form-grid,
+  .rules-fields .form-grid.three-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* Names may wrap, so the last columns stay on screen. */
+.data-table.fits td {
+  white-space: normal;
+}
+.data-table.fits .badge,
+.data-table.fits .button,
+.data-table.fits .mono {
+  white-space: nowrap;
+}
+
+.supplier-facts dd {
+  overflow: visible;
+  white-space: normal;
+}
+.draft-list .button {
+  flex: none;
   white-space: nowrap;
 }

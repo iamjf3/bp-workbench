@@ -1,3 +1,4 @@
+import { bomLabel, isQuoted } from "./procurement";
 import type { AuditSnapshot } from "../shared/audit";
 import { SOURCING_BASES, type Quote } from "../shared/contracts";
 import {
@@ -119,7 +120,7 @@ export async function buildAuditPackage(
   const lineLabel = new Map<string, string>();
   for (const bom of snapshot.boms)
     for (const item of bom.items) {
-      const label = `${bom.number} line ${bom.positions[item.id]}`;
+      const label = `${bomLabel(bom)} line ${bom.positions[item.id]}`;
       lineLabel.set(item.id, label);
       if (item.selectedQuoteId)
         usedOn.set(item.selectedQuoteId, [...(usedOn.get(item.selectedQuoteId) ?? []), label]);
@@ -205,7 +206,7 @@ export async function buildAuditPackage(
     ],
   ];
   snapshot.boms.forEach((bom, index) => {
-    const dir = `${folder(2)}/${pad(index + 1)}_${safeName(bom.number, 40)}__V${pad(bom.version, 4)}`;
+    const dir = `${folder(2)}/${pad(index + 1)}_${safeName(bomLabel(bom), 60)}__V${pad(bom.version, 4)}`;
     const rows: unknown[][] = [
       [
         "Line",
@@ -232,7 +233,15 @@ export async function buildAuditPackage(
       const cost = quote ? quoteCost(quote, item.quantity) : null;
       const price = [
         quote ? supplierName(quote.supplierId) : "",
-        quote ? PRICE_SOURCES[quote.kind] : item.sourceType === "MAKE" ? "Make" : "Unpriced",
+        isQuoted(item)
+          ? quote
+            ? PRICE_SOURCES[quote.kind]
+            : "Unpriced"
+          : item.role === "INCLUDED"
+            ? `Comes with ${item.includedIn}`
+            : item.role === "COMPONENTS"
+              ? "Bought as parts"
+              : "Make",
         quote?.quoteNumber ?? "",
         quote?.evidenceReference ?? "",
         item.sourcingBasis ? SOURCING_BASES[item.sourcingBasis] : "",
@@ -256,9 +265,9 @@ export async function buildAuditPackage(
         item.selectedCost ?? "",
         quote?.currency ?? "",
       ]);
-      if (item.sourceType !== "BUY") continue;
+      if (!isQuoted(item)) continue;
       selection.push([
-        bom.number,
+        bomLabel(bom),
         line,
         item.partNumber,
         item.revision,
@@ -272,7 +281,7 @@ export async function buildAuditPackage(
       const usable = comparableQuotes(snapshot, item, byRequirement, currency);
       const lowest = usable[0];
       competition.push([
-        bom.number,
+        bomLabel(bom),
         line,
         item.partNumber,
         item.revision,
@@ -294,11 +303,11 @@ export async function buildAuditPackage(
       ]);
     }
     put(`${dir}/01_COST_BUILDUP.csv`, csvDocument(rows));
-    const buy = bom.items.filter((item) => item.sourceType === "BUY");
+    const buy = bom.items.filter(isQuoted);
     put(
       `${dir}/00_BOM_SUMMARY.html`,
       htmlPage(
-        `${bom.number} summary`,
+        `${bomLabel(bom)} summary`,
         `<h1>${esc(bom.number)} ${esc(bom.name)}</h1><p class="muted">Version ${bom.version}, status ${esc(bom.status)}</p>${table(
           ["Measure", "Value"],
           [
@@ -571,7 +580,7 @@ export async function buildAuditPackage(
 
   // 08 Small business plan
   snapshot.boms.forEach((bom, index) => {
-    const dir = `${folder(8)}/${pad(index + 1)}_${safeName(bom.number, 40)}`;
+    const dir = `${folder(8)}/${pad(index + 1)}_${safeName(bomLabel(bom), 60)}`;
     const plan = buildSmallBusinessPlan({
       items: bom.items,
       quotes: snapshot.quotes,
@@ -585,8 +594,8 @@ export async function buildAuditPackage(
       `${dir}/01_SUBCONTRACTING_GOALS.docx`,
       plansDocx(
         tables,
-        `${proposal.number} ${bom.number} small business subcontracting plan`,
-        `From ${bom.number} version ${bom.version}, ${stamp}.`,
+        `${bomLabel(bom)} small business subcontracting plan`,
+        `From ${bomLabel(bom)} version ${bom.version}, ${stamp}.`,
         at,
       ),
     );
@@ -765,7 +774,7 @@ ${findings.length > shown ? `<p class="muted">The first ${shown} of ${findings.l
   const readme = [
     `AUDIT PACKAGE: ${proposal.number} ${proposal.name}`,
     `Made ${stamp} by ${snapshot.generatedBy.name} (${snapshot.generatedBy.role.toLowerCase()}).`,
-    `Proposal version ${proposal.version}. ${snapshot.boms.map((bom) => `${bom.number} version ${bom.version}`).join(", ") || "No BOMs"}.`,
+    `Proposal version ${proposal.version}. ${snapshot.boms.map((bom) => `${bomLabel(bom)} version ${bom.version}`).join(", ") || "No BOMs"}.`,
     `Readiness: ${READINESS_TEXT[state.state]} (${counts}).`,
     "",
     "WHAT THIS IS",
@@ -814,7 +823,12 @@ ${findings.length > shown ? `<p class="muted">The first ${shown} of ${findings.l
   const manifest = {
     package: root,
     proposal: { id: proposal.id, number: proposal.number, version: proposal.version },
-    boms: snapshot.boms.map((bom) => ({ id: bom.id, number: bom.number, version: bom.version })),
+    boms: snapshot.boms.map((bom) => ({
+      id: bom.id,
+      number: bom.number,
+      name: bom.name,
+      version: bom.version,
+    })),
     generatedAt: snapshot.generatedAt,
     generatedBy: snapshot.generatedBy,
     scope: snapshot.scope,

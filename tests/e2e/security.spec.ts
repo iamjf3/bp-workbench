@@ -131,7 +131,7 @@ test("the team list shows active people without their emails", async ({ request 
     expect(mine.map((person: { id: string }) => person.id)).not.toContain(idOf[emails.inactive]);
     expect(mine.length).toBe(ids.length - 1);
     for (const person of people)
-      expect(Object.keys(person).sort()).toEqual(["id", "name", "role", "teamRole"]);
+      expect(Object.keys(person).sort()).toEqual(["color", "id", "name", "role", "teamRole"]);
   } finally {
     await db.user.update({ where: { email: emails.inactive }, data: { active: true } });
   }

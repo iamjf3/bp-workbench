@@ -65,7 +65,7 @@ export function App() {
   useEffect(() => {
     window.scrollTo(0, 0);
     const name = NAV.find((n) => n.key === page)?.label;
-    document.title = name ? `${name} · Proposal Workbench` : 'Proposal Workbench';
+    document.title = name ? `${name} · B&P Workbench` : 'B&P Workbench';
   }, [page]);
 
   return (

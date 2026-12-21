@@ -1,4 +1,10 @@
-import type { PartMatch, PoPrice, SourceBom, SourceBomLine } from "@/shared/dataSources";
+import type {
+  PartMatch,
+  PoPrice,
+  SourceBom,
+  SourceBomLine,
+  SourceSupplier,
+} from "@/shared/dataSources";
 
 // The first group mirrors scripts/demo-data.ts without importing its database setup.
 const catalog = {
@@ -62,6 +68,8 @@ const catalog = {
   "DEMO-B4317": ["Valve mounting flange"],
   "DEMO-F4318": ["Socket head screw, M6 x 20 mm"],
   "DEMO-P4319": ["Motor control board, 4-layer", "B"],
+  "DEMO-P4321": ["Bare board, motor control, 4-layer", "B"],
+  "DEMO-U4322": ["Motor driver, full bridge"],
 } satisfies Record<`DEMO-${string}`, [description: string, revision?: string]>;
 
 type Part = keyof typeof catalog;
@@ -70,14 +78,27 @@ function match(partNumber: Part): PartMatch {
   return { partNumber, description, revision };
 }
 
-const parts = (Object.keys(catalog) as Part[]).map(match);
+/** Each part with what the BOMs say about it, so a line added by hand is filled in too. */
+let parts: PartMatch[] | null = null;
+function allParts() {
+  if (parts) return parts;
+  const known = new Map(
+    [...structures.values()].flat().map((line) => {
+      const { parentPartNumber: _parent, quantityPer: _per, ...details } = line;
+      void _parent;
+      void _per;
+      return [line.partNumber, details] as const;
+    }),
+  );
+  return (parts = (Object.keys(catalog) as Part[]).map((part) => known.get(part) ?? match(part)));
+}
 
 export function demoParts(query: string, limit: number): PartMatch[] {
   const term = query.toUpperCase();
   const prefix: PartMatch[] = [];
   const contains: PartMatch[] = [];
   const descriptions: PartMatch[] = [];
-  for (const item of parts) {
+  for (const item of allParts()) {
     if (item.partNumber.startsWith(term)) prefix.push(item);
     else if (item.partNumber.includes(term)) contains.push(item);
     else if (item.description.toUpperCase().includes(term)) descriptions.push(item);
@@ -89,8 +110,32 @@ function make(part: Part, parent: Part | null = null, quantityPer = "1"): Source
   return { ...match(part), parentPartNumber: parent, quantityPer, makeBuy: "MAKE" };
 }
 
-function buy(part: Part, parent: Part, quantityPer: string, commodityCode: string): SourceBomLine {
-  return { ...match(part), parentPartNumber: parent, quantityPer, makeBuy: "BUY", commodityCode };
+/** The quality clauses the demo ERP puts on each commodity. */
+const CLAUSES: Record<string, string[]> = {
+  CCA: ["QC-DEMO-CCA", "QC-DEMO-COC"],
+  MACH: ["QC-DEMO-FAI", "QC-DEMO-MATCERT"],
+  FAST: ["QC-DEMO-COC", "QC-DEMO-DFARS"],
+  CONN: ["QC-DEMO-COC"],
+  CABLE: ["QC-DEMO-COC"],
+  ELEC: ["QC-DEMO-COC", "QC-DEMO-AUTH"],
+  SEAL: ["QC-DEMO-COC", "QC-DEMO-SHELF"],
+};
+function buy(
+  part: Part,
+  parent: Part,
+  quantityPer: string,
+  commodityCode: string,
+  more: Partial<SourceBomLine> = {},
+): SourceBomLine {
+  return {
+    ...match(part),
+    parentPartNumber: parent,
+    quantityPer,
+    makeBuy: "BUY",
+    commodityCode,
+    qualityClauses: CLAUSES[commodityCode] ?? [],
+    ...more,
+  };
 }
 
 // Quantities are per parent. The seeded proposal lots contain 150 kits and 6 assemblies.
@@ -120,7 +165,7 @@ const structures = new Map<string, SourceBomLine[]>([
     [
       make("DEMO-A4100"),
       make("DEMO-A4110", "DEMO-A4100"),
-      buy("DEMO-P7310-C", "DEMO-A4110", "1", "PCB"),
+      buy("DEMO-P7310-C", "DEMO-A4110", "1", "CCA"),
       buy("DEMO-B4111", "DEMO-A4110", "2", "MACH"),
       buy("DEMO-F4113", "DEMO-A4110", "4", "FAST"),
       buy("DEMO-E5520-01", "DEMO-A4100", "1", "MACH"),
@@ -149,16 +194,26 @@ const structures = new Map<string, SourceBomLine[]>([
     "DEMO-A4300",
     [
       make("DEMO-A4300"),
-      make("DEMO-A4310", "DEMO-A4300"),
-      buy("DEMO-E4311", "DEMO-A4310", "1", "ENCL"),
-      buy("DEMO-M4312", "DEMO-A4310", "1", "ELEC"),
+      // Coded Buy with parts of its own, and only the motor has ever been bought: buy the parts.
+      buy("DEMO-A4310", "DEMO-A4300", "1", "ELEC"),
+      make("DEMO-E4311", "DEMO-A4310"),
+      buy("DEMO-M4312", "DEMO-A4310", "1", "ELEC", {
+        manufacturer: "Demo Motorworks",
+        manufacturerPartNumber: "DM-24-120",
+      }),
       buy("DEMO-M4313", "DEMO-A4310", "1", "MACH"),
       buy("DEMO-M4314", "DEMO-A4310", "2", "MACH"),
       buy("DEMO-S4315", "DEMO-A4310", "2", "SEAL"),
       buy("DEMO-T4316", "DEMO-A4300", "2", "ELEC"),
       buy("DEMO-B4317", "DEMO-A4300", "1", "MACH"),
       buy("DEMO-F4318", "DEMO-A4300", "4", "FAST"),
-      buy("DEMO-P4319", "DEMO-A4300", "1", "PCB"),
+      // A Buy inside a Buy: the board has always been bought finished, so its parts aren't quoted.
+      buy("DEMO-P4319", "DEMO-A4300", "1", "CCA"),
+      make("DEMO-P4321", "DEMO-P4319"),
+      buy("DEMO-U4322", "DEMO-P4319", "2", "ELEC", {
+        manufacturer: "Demo Semiconductor",
+        manufacturerPartNumber: "DS-FB4322",
+      }),
     ],
   ],
 ]);
@@ -187,6 +242,7 @@ const purchases: [Part, string, string, string, string][] = [
   ["DEMO-F2503-16", "Demo Northgate Fastener Supply", "1000", "0.04", "0.05"],
   ["DEMO-H4211", "Demo Brightline Cable & Harness", "100", "1.90", "2.15"],
   ["DEMO-M4312", "Demo Pinecrest Electronics Distribution", "25", "74.00", "72.50"],
+  ["DEMO-P4319", "Demo Coppervale Circuits", "20", "164.00", "171.50"],
 ];
 
 export function demoPoHistory(part: string): PoPrice[] {
@@ -211,3 +267,32 @@ export function demoPoHistory(part: string): PoPrice[] {
     };
   });
 }
+
+/** Demo Tidewater Molded Plastics is left out on purpose: a supplier the ERP doesn't have. */
+const supplierRows: [
+  string,
+  string,
+  SourceSupplier["businessSize"],
+  string[],
+  SourceSupplier["status"],
+  string?,
+][] = [
+  ["DEMO-V101", "Demo Brightline Cable & Harness", "SMALL", ["SDVOSB", "VOSB"], "OK"],
+  ["DEMO-V102", "Demo Ridgeway Precision Machining", "SMALL", ["WOSB"], "OK"],
+  ["DEMO-V103", "Demo Northgate Fastener Supply", "OTHER_THAN_SMALL", [], "OK"],
+  ["DEMO-V104", "Demo Coppervale Circuits", "SMALL", ["HUBZONE"], "OK"],
+  ["DEMO-V105", "Demo Lakeshore Connector Co.", "OTHER_THAN_SMALL", [], "OK"],
+  ["DEMO-V106", "Demo Mesa Sheet Metal & Enclosures", "SMALL", ["SDB"], "OK"],
+  ["DEMO-V107", "Demo Pinecrest Electronics Distribution", "OTHER_THAN_SMALL", [], "OK"],
+  ["DEMO-V108", "Demo Harbor Crate & Pack", "SMALL", ["VOSB"], "OK"],
+  ["DEMO-V109", "Demo Granite Seal & Gasket", "SMALL", ["ANC"], "HOLD", "Quality audit overdue"],
+];
+export const demoSuppliers = (): SourceSupplier[] =>
+  supplierRows.map(([supplierId, name, businessSize, socioeconomic, status, holdReason = ""]) => ({
+    supplierId,
+    name,
+    businessSize,
+    socioeconomic,
+    status,
+    holdReason,
+  }));

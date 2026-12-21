@@ -1,3 +1,5 @@
+import type { LineRole } from "@/domain/procurement";
+import type { SourcingRules } from "./sourcingRules";
 /** What a person may do: approve, configure and manage people take MANAGER. */
 export type Role = "ANALYST" | "MANAGER";
 /**
@@ -78,7 +80,21 @@ export type BomItem = {
   justificationReference: string;
   /** The supplier's exceptions or notes for this line. */
   exceptionsNote?: string;
-  coverage: "MAKE" | "UNPRICED" | "QUOTE" | "LTA" | "HISTORICAL" | "ESTIMATE";
+  /** A Buy part whose own parts are quoted instead of it. */
+  buyComponents?: boolean;
+  /** What the line is for sourcing (see domain/procurement.ts). */
+  role?: LineRole;
+  /** For an INCLUDED line: the bought part it comes with. */
+  includedIn?: string | null;
+  coverage:
+    | "MAKE"
+    | "INCLUDED"
+    | "COMPONENTS"
+    | "UNPRICED"
+    | "QUOTE"
+    | "LTA"
+    | "HISTORICAL"
+    | "ESTIMATE";
   selectedCost: string | null;
   recommendedQuoteId: string | null;
 };
@@ -107,6 +123,13 @@ export type Supplier = {
   id: string;
   name: string;
   email: string;
+  contactName: string;
+  extraEmails: string[];
+  ccEmails: string[];
+  /** The ERP's supplier number, once matched. Its size, status and hold then come from there. */
+  erpId: string;
+  erpSyncedAt: string | null;
+  holdReason: string;
   commodityCodes: string[];
   eligibility: "ELIGIBLE" | "ON_HOLD" | "NOT_VERIFIED";
   /** The one company packaging is quoted with. */
@@ -227,6 +250,8 @@ export type AgreementOption = {
   expiresDate: string | null;
   fileRef: string;
   program?: string;
+  /** Whether it's an LTA; otherwise it's a price agreement. */
+  lta: boolean;
 };
 export type RfqItem = {
   id: string;
@@ -246,6 +271,7 @@ export type Rfq = {
   createdAt: string;
   responseDueDate: string;
   requestedValidThrough: string;
+  askReturnDate: boolean;
   items: RfqItem[];
 };
 export type Review = {
@@ -297,6 +323,10 @@ export type Workspace = {
   reviews: Review[];
   notifications: Notification[];
   audit: AuditEntry[];
+  /** RFQ email wording, long-lead parts, supplier recommendations and how long quotes are kept. */
+  sourcingRules: SourcingRules;
+  /** Each person's color on the tracker, by user id. */
+  colors: Record<string, string>;
   /** Changes whenever anyone saves anything; compare with GET /api/changes to stay current. */
   changes: string;
 };

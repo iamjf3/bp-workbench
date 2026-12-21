@@ -148,7 +148,8 @@ model Bom {
   id String @id @default(cuid())
   proposalId String
   proposal Proposal @relation(fields:[proposalId],references:[id],onDelete:Cascade)
-  number String @unique
+  // The proposal's number. Its configurations and revisions are told apart by name.
+  number String
   name String
   quantity Decimal @db.Decimal(18,4)
   assigneeId String?
@@ -166,6 +167,7 @@ model Bom {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   items BomItem[]
   reviews Review[]
+  @@index([number])
 }
 
 model BomItem {
@@ -179,6 +181,8 @@ model BomItem {
   manufacturerPartNumber String @default("")
   commodityCode String @default("")
   sourceType SourceType
+  // For a Buy part that has parts of its own: buy those instead of the part itself.
+  buyComponents Boolean @default(false)
   parentId String?
   parent BomItem? @relation("Hierarchy",fields:[parentId],references:[id],onDelete:Restrict)
   children BomItem[] @relation("Hierarchy")
@@ -204,6 +208,14 @@ model Supplier {
   id String @id @default(cuid())
   name String @unique
   email String
+  contactName String @default("")
+  // More people the RFQ email goes to, and who is copied.
+  extraEmails Json @default("[]")
+  ccEmails Json @default("[]")
+  // The supplier's number in the ERP, and when its size, status and hold were last read from there.
+  erpId String @default("")
+  erpSyncedAt DateTime? @db.Timestamptz(3)
+  holdReason String @default("")
   commodityCodes Json
   eligibility Eligibility @default(NOT_VERIFIED)
   strategy SupplierStrategy @default(MAINTAIN)
@@ -280,6 +292,8 @@ model Rfq {
   createdBy User @relation(fields:[createdById],references:[id])
   responseDueDate DateTime @db.Date
   requestedValidThrough DateTime @db.Date
+  // Long-lead parts: the email asks when the supplier can quote instead of giving a date.
+  askReturnDate Boolean @default(false)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   items RfqItem[]
 }

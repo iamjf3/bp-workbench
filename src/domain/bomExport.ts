@@ -4,6 +4,7 @@
  * comes from: quotes (and agreements), PO history, or estimates from similar parts.
  * Everything comes from the BOM, its selected sources and the proposal's packaging prices.
  */
+import { isQuoted } from "./procurement";
 import type {
   Bom,
   BomItem,
@@ -190,10 +191,9 @@ export function bomExportLines({ bom, quotes, suppliers, rfqs }: Input): BomExpo
   const tops = Number(bom.quantity) || 1;
   const requested = new Set(rfqs.flatMap((rfq) => rfq.items.flatMap((item) => item.bomItemIds)));
   return ordered(bom.items).map(({ item, level, root }, index) => {
-    const quote =
-      item.sourceType === "BUY"
-        ? (quotes.find((value) => value.id === item.selectedQuoteId) ?? null)
-        : null;
+    const quote = isQuoted(item)
+      ? (quotes.find((value) => value.id === item.selectedQuoteId) ?? null)
+      : null;
     const cost = quote ? quoteBreakdown(quote, item.quantity) : null;
     const supplier = quote ? suppliers.find((value) => value.id === quote.supplierId) : undefined;
     const has = (status: string) =>
@@ -265,7 +265,7 @@ export function bomExportLines({ bom, quotes, suppliers, rfqs }: Input): BomExpo
       vosb: has("VOSB") ?? has("SDVOSB"),
       wosb: has("WOSB"),
       competition: item.sourcingBasis ? (COMPETITION[item.sourcingBasis] ?? null) : null,
-      quoteRequested: item.sourceType === "BUY" ? (requested.has(item.id) ? "Yes" : "No") : null,
+      quoteRequested: isQuoted(item) ? (requested.has(item.id) ? "Yes" : "No") : null,
     };
     return { item, sort: index + 1, level, root, quote, cost, values };
   });

@@ -1,14 +1,15 @@
 # Read-only data sources
 
-The workbench searches your parts data mart, reads assembly structures from your ERP data mart, and looks up past purchase orders (POs) and links to their supplier quotes. It never writes to a mart or places orders. A historical price stays in its original currency and is separate from a current quote.
+The workbench searches your parts data mart, reads assembly structures and supplier status from your ERP data marts, and looks up past purchase orders (POs) and links to their supplier quotes. It never writes to a mart or places orders. A historical price stays in its original currency and is separate from a current quote.
 
 ## Server settings
 
-| Endpoint setting    | Display name setting      | Default name | Optional secret           |
-| ------------------- | ------------------------- | ------------ | ------------------------- |
-| `PARTS_SOURCE`      | `PARTS_SOURCE_LABEL`      | Parts list   | `PARTS_SOURCE_TOKEN`      |
-| `BOM_SOURCE`        | `BOM_SOURCE_LABEL`        | ERP BOMs     | `BOM_SOURCE_TOKEN`        |
-| `PO_HISTORY_SOURCE` | `PO_HISTORY_SOURCE_LABEL` | PO history   | `PO_HISTORY_SOURCE_TOKEN` |
+| Endpoint setting    | Display name setting      | Default name  | Optional secret           |
+| ------------------- | ------------------------- | ------------- | ------------------------- |
+| `PARTS_SOURCE`      | `PARTS_SOURCE_LABEL`      | Parts list    | `PARTS_SOURCE_TOKEN`      |
+| `BOM_SOURCE`        | `BOM_SOURCE_LABEL`        | ERP BOMs      | `BOM_SOURCE_TOKEN`        |
+| `PO_HISTORY_SOURCE` | `PO_HISTORY_SOURCE_LABEL` | PO history    | `PO_HISTORY_SOURCE_TOKEN` |
+| `SUPPLIERS_SOURCE`  | `SUPPLIERS_SOURCE_LABEL`  | ERP suppliers | `SUPPLIERS_SOURCE_TOKEN`  |
 
 Set each source independently to `demo` (default), `off`, or a full HTTPS endpoint URL. Outside production, HTTP also works on `localhost` and `127.0.0.1`. Keep credentials out of URLs. Labels are trimmed and limited to 60 characters.
 
@@ -18,6 +19,7 @@ For local Next.js development, copy the examples into your private `.env` and en
 npx wrangler secret put PARTS_SOURCE_TOKEN
 npx wrangler secret put BOM_SOURCE_TOKEN
 npx wrangler secret put PO_HISTORY_SOURCE_TOKEN
+npx wrangler secret put SUPPLIERS_SOURCE_TOKEN
 ```
 
 Before connecting real data, verify access restrictions, read-only permissions, endpoint reachability from the server, and who can open quote links. The team picker alone provides no access control.
@@ -30,15 +32,19 @@ Send strings for all values except arrays, objects and explicit nulls. The workb
 
 ### Parts
 
-`GET <PARTS_SOURCE>?q=A410&limit=12` returns an array of matches or `[]`. Search text is 2–120 characters. Return at most the requested limit (default 12, maximum 25).
+`GET <PARTS_SOURCE>?q=A410&limit=12` returns an array of matches or `[]`. Search text is up to 120 characters. Return at most the requested limit (default 12, maximum 25).
 
 ```json
 [{ "partNumber": "DEMO-A4100", "revision": "A", "description": "Sensor housing assembly" }]
 ```
 
+A search with no text asks for the first parts to show when the box is opened. A match may also have `makeBuy`, `commodityCode`, `manufacturer`, `manufacturerPartNumber` and `qualityClauses` (up to 100, each up to 100 characters). They fill in a line added by hand.
+
 ### Bill of materials
 
-`GET <BOM_SOURCE>?part=DEMO-A4100&revision=A` returns one bill of materials (BOM) or JSON `null` when missing. If the revision is omitted, return the current revision. Include 1–2,000 lines with one root matching the requested assembly. Each quantity is per unit of the parent. Use `MAKE` or `BUY`. Only `commodityCode` (100 characters), `manufacturer` and `manufacturerPartNumber` (200 each) are optional.
+`GET <BOM_SOURCE>?part=DEMO-A4100&revision=A` returns one bill of materials (BOM) or JSON `null` when missing. If the revision is omitted, return the current revision. Include 1–2,000 lines with one root matching the requested assembly. Each quantity is per unit of the parent. Use `MAKE` or `BUY`. Only `commodityCode` (100 characters), `manufacturer` and `manufacturerPartNumber` (200 each) and `qualityClauses` (a list) are optional. Quality clauses are read-only in the workbench.
+
+A `BUY` line may have lines under it. The workbench quotes the whole part unless PO history shows only its parts were bought, and people can change either.
 
 ```json
 {
@@ -87,8 +93,29 @@ Send strings for all values except arrays, objects and explicit nulls. The workb
 ]
 ```
 
+With `parts` in place of `part` (up to 100 part numbers separated by commas), return the recent purchases of all of them, up to 1,000, each with its `partNumber`. The workbench uses this for the last PO on an RFQ, supplier suggestions and make or buy advice.
+
+### Suppliers
+
+`GET <SUPPLIERS_SOURCE>` returns every supplier, up to 5,000. `status` is `OK` or `HOLD`. `businessSize` is `SMALL`, `OTHER_THAN_SMALL` or `UNKNOWN`. `holdReason`, `commodityCodes` and `email` are optional.
+
+```json
+[
+  {
+    "supplierId": "DEMO-V109",
+    "name": "Demo Granite Seal & Gasket",
+    "businessSize": "SMALL",
+    "socioeconomic": ["ANC"],
+    "status": "HOLD",
+    "holdReason": "Quality audit overdue"
+  }
+]
+```
+
+A workbench supplier is matched by its ERP number, or by name the first time. Its size, status and hold then come only from the ERP. Contacts stay in the workbench. A supplier on hold can't be sent an RFQ.
+
 ## Workbench API
 
-All four GET routes require a signed-in user. `/api/data/sources` returns `{ "sources": [...] }` in the order `parts`, `bom`, `poHistory`. Each status contains only `id`, `label` and `mode` (`demo`, `connected` or `off`).
+All five GET routes require a signed-in user. `/api/data/sources` returns `{ "sources": [...] }` in the order `parts`, `bom`, `poHistory`, `suppliers`. Each status contains only `id`, `label` and `mode` (`demo`, `connected` or `off`).
 
-`/api/data/parts`, `/api/data/bom` and `/api/data/po-history` take the same query parameters as the marts. Each returns its status as `source` alongside `parts`, `bom` or `prices`, respectively. Disabled sources return empty arrays or a null BOM. Searches under two characters return an empty array.
+`/api/data/parts`, `/api/data/bom`, `/api/data/po-history` and `/api/data/last-pos` take the same query parameters as the marts. Each returns its status as `source` alongside `parts`, `bom`, `prices` or `pos`, respectively. Disabled sources return empty arrays or a null BOM.

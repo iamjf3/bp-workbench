@@ -26,11 +26,11 @@ The proposal tracker is part of the workbench, and both use one record per propo
 - The workbench opens on Overview, first in the menu, with a Team / Individual switch; the
   Dashboard is gone. Proposals list soonest due first.
 - Clicking a BOM line shows that line's quality requirements (and the lines under it).
-- A shorter menu: Work (Overview, Proposals & BOMs, Proposal Tracker, Action Item Board,
-  Analytics), Sourcing (RFQs, Quotes & Agreements, Suppliers) and Manage.
-- Quotes & Agreements: a Quotes tab (supplier quotes, agreement prices, PO history and estimates)
-  and Price Agreements. Agreement Prices lists the same agreements Price Agreements counts, and
-  marks parts with no price yet. Inside a proposal the tab is called Quotes.
+- A shorter menu: Work (Overview, Proposals & BOMs, Proposal Tracker, Action Item Board), Sourcing
+  (RFQs, Quotes & Agreements, Suppliers) and Manage (with Analytics), each in its own color.
+- Quotes & Agreements: a Quotes tab (supplier quotes, PO history and estimates) and Price
+  Agreements. A price from an agreement is labeled Price Agreement or LTA and links to where the
+  agreement is saved. Inside a proposal the tab is called Quotes.
 - Estimates: a price worked out from a similar part, with what it's based on. The Planning BOM
   breakdown splits material into quoted, historical (PO history) and estimates.
 - The BOM download has two tabs: BOM Hierarchy and Planning BOM.
@@ -218,3 +218,17 @@ identity/SSO/MFA, least-privilege accounts, lifecycle/recovery, retention,
 monitoring, backup/restore, business rules and private integration contracts.
 Review [the security policy](../SECURITY.md), [operations](OPERATIONS.md) and
 [the release checklist](RELEASE_CHECKLIST.md).
+
+- The name is B&P Workbench. The header shows the date, and each person has one avatar everywhere.
+- Suppliers: anyone on the team can change contacts, extra emails and CCs. Size, status and holds
+  come from the ERP. A supplier on hold can't be sent an RFQ.
+- RFQs open as one Outlook draft per supplier, with the RFQ workbook attached. Nothing is sent
+  until someone presses Send. Suppliers are suggested from PO history, then commodity code.
+- Configuration has RFQs & Sourcing: the email wording, parts that take longer to quote (such as
+  CCAs), stock search sites and how long expired quotes are kept. Managers change it.
+- Expired quotes no BOM uses are removed after 12 months by default. The change history keeps a
+  summary of each.
+- A BOM uses its proposal's number and has a configuration name. It can be copied as a revision.
+  A Buy part can hold parts: buy it whole or buy its parts, with advice from PO history.
+- Compare sources lists each cost on its own row, and any eligible source can be selected.
+- Inbox messages about action items open the action item.

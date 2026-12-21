@@ -65,6 +65,12 @@ const supplier = (changes: Partial<Supplier> = {}): Supplier => ({
   id: "s1",
   name: "Synthetic supplier",
   email: "supplier@example.invalid",
+  contactName: "",
+  extraEmails: [],
+  ccEmails: [],
+  erpId: "",
+  erpSyncedAt: null,
+  holdReason: "",
   commodityCodes: ["ELECTRONIC"],
   eligibility: "ELIGIBLE",
   packagingCompany: false,
@@ -216,14 +222,40 @@ describe("shared demand", () => {
     expect(
       recommendSuppliers(
         [...list, supplier({ id: "blocked", strategy: "GROW", eligibility: "ON_HOLD" })],
-        "ELECTRONIC",
-      ).map((value) => value.id),
+        { partNumber: "P", commodityCode: "ELECTRONIC" },
+      ).map((value) => value.supplier.id),
     ).toEqual(["5", "0", "1", "2"]);
+  });
+  it("puts suppliers the part was bought from ahead of commodity matches, never one on hold", () => {
+    const list = [
+      supplier({ id: "commodity", name: "Commodity Co" }),
+      supplier({ id: "old", name: "Old Buy", commodityCodes: [] }),
+      supplier({ id: "new", name: "New Buy", commodityCodes: [] }),
+      supplier({ id: "held", name: "Held Co", eligibility: "ON_HOLD" }),
+    ];
+    const po = (name: string, poDate: string, poNumber: string) => ({
+      partNumber: "p-1",
+      poNumber,
+      poDate,
+      supplier: name,
+    });
+    const pos = [
+      po("old buy", "2025-01-01", "PO-1"),
+      po("Held Co", "2026-06-01", "PO-3"),
+      po("New Buy", "2026-02-01", "PO-2"),
+    ];
+    const line = { partNumber: "P-1", commodityCode: "electronic" };
+    const picks = recommendSuppliers(list, line, pos);
+    expect(picks.map((pick) => pick.supplier.id)).toEqual(["new", "old", "commodity"]);
+    expect(picks[0]!.reason).toContain("PO-2");
+    expect(
+      recommendSuppliers(list, line, pos, ["COMMODITY"]).map((pick) => pick.supplier.id),
+    ).toEqual(["commodity"]);
   });
 });
 
 describe("hierarchy and export", () => {
-  it("rejects cycles, cross-BOM parents, children under Buy and invalid quantities", () => {
+  it("rejects cycles, cross-BOM parents and invalid quantities", () => {
     expect(
       validateHierarchy([
         item({ id: "a", sourceType: "MAKE", parentId: "b" }),
@@ -231,9 +263,8 @@ describe("hierarchy and export", () => {
       ]),
     ).toMatch(/circular/);
     expect(validateHierarchy([item({ parentId: "missing" })])).toMatch(/same BOM/);
-    expect(validateHierarchy([item({ id: "a" }), item({ id: "b", parentId: "a" })])).toMatch(
-      /Make/,
-    );
+    // A Buy part can have parts of its own; its role decides what's quoted.
+    expect(validateHierarchy([item({ id: "a" }), item({ id: "b", parentId: "a" })])).toBeNull();
     expect(validateHierarchy([item({ quantity: "-1" })])).toMatch(/positive/);
     expect(
       validateHierarchy([item({ id: "a", sourceType: "MAKE" }), item({ id: "b", parentId: "a" })]),

@@ -17,6 +17,10 @@ import { AppError } from "./errors";
 import { dateOnly, itemDto, packagingDto, quoteDto, strings, supplierDto } from "./dto";
 import { identityMode, publicUser } from "./auth";
 import { deriveBomMetrics } from "@/domain/commercial";
+import { lineRoles } from "@/domain/procurement";
+import { sourcingRules } from "@/shared/sourcingRules";
+import { isLta } from "@/tracker/app/domain/lta";
+import { toEmployees } from "./tracker/project";
 import type { Bom, Proposal, Quote, Supplier, Workspace } from "@/shared/contracts";
 import { proposalComplexity } from "@/tracker/app/domain/scoring";
 import type { Agreement } from "@/tracker/app/domain/types";
@@ -129,6 +133,7 @@ export function bomDto(
     levels.set(id, depth);
     return depth;
   };
+  const roles = lineRoles(value.items);
   const items = value.items.map((item) =>
     itemDto(
       item,
@@ -137,6 +142,7 @@ export function bomDto(
       supplierRows,
       level(item.id),
       asOf,
+      roles,
     ),
   );
   const metrics = deriveBomMetrics(items, quoteRows, supplierRows, asOf);
@@ -271,6 +277,9 @@ async function readSnapshot(user: User): Promise<Snapshot> {
   };
 }
 
+/** Where the sourcing rules are kept. */
+export const RULES = { collection: "workbench", id: "sourcingRules" };
+
 function group<T, K extends keyof T>(rows: T[], key: K) {
   const groups = new Map<T[K], T[]>();
   for (const row of rows) groups.set(row[key], [...(groups.get(row[key]) ?? []), row]);
@@ -350,8 +359,10 @@ export async function workspace(user: User): Promise<Workspace> {
     agreements: [...(catalog.records.get("agreements")?.values() ?? [])]
       .map((value) => value as Agreement)
       .sort((a, b) => a.supplier.localeCompare(b.supplier))
-      .map(({ id, supplier, partNumbers, signedDate, expiresDate, fileRef, program }) => ({
+      .map((agreement) => ({ ...agreement, lta: isLta(agreement) }))
+      .map(({ id, supplier, partNumbers, signedDate, expiresDate, fileRef, program, lta }) => ({
         id,
+        lta,
         supplier,
         partNumbers,
         signedDate,
@@ -381,6 +392,7 @@ export async function workspace(user: User): Promise<Workspace> {
       createdAt: value.createdAt.toISOString(),
       responseDueDate: dateOnly(value.responseDueDate),
       requestedValidThrough: dateOnly(value.requestedValidThrough),
+      askReturnDate: value.askReturnDate,
       items: value.items.map((item) => ({
         id: item.id,
         partNumber: item.partNumber,
@@ -419,6 +431,13 @@ export async function workspace(user: User): Promise<Workspace> {
       reason: value.reason,
       createdAt: value.createdAt.toISOString(),
     })),
+    sourcingRules: sourcingRules(catalog.records.get(RULES.collection)?.get(RULES.id)),
+    colors: Object.fromEntries(
+      toEmployees(everyone, catalog.records.get("employees") ?? new Map()).map((person) => [
+        person.id,
+        person.color,
+      ]),
+    ),
     changes,
   };
 }

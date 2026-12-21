@@ -4,20 +4,19 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { BrandLockup, Icon } from "./ui";
+import { initials } from "@/shared/initials";
 
-type Choice = { id: string; name: string; role: "ANALYST" | "MANAGER"; teamRole: string };
+type Choice = {
+  id: string;
+  name: string;
+  role: "ANALYST" | "MANAGER";
+  teamRole: string;
+  color: string | null;
+};
 type Loaded =
   | { state: "loading" }
   | { state: "error"; message: string }
   | { state: "ready"; mode: "choose" | "header"; people: Choice[] };
-
-const initials = (name: string) =>
-  name
-    .split(/\s+/)
-    .map((part) => part[0])
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
 
 /**
  * Pick who you are. Single sign-on replaces this screen when the workbench is installed behind
@@ -120,7 +119,11 @@ export function LoginForm() {
                         aria-busy={busy === person.id}
                         onClick={() => void choose(person)}
                       >
-                        <span className="avatar" aria-hidden="true">
+                        <span
+                          className="avatar"
+                          aria-hidden="true"
+                          style={{ background: person.color ?? undefined }}
+                        >
                           {initials(person.name)}
                         </span>
                         <span className="person-choice-text">

@@ -25,6 +25,7 @@ import {
   type Supplier,
 } from "@/shared/contracts";
 import { hierarchyLevel } from "@/domain/sourcing";
+import { lineRoles } from "@/domain/procurement";
 import { compatibleQuote, quoteCost, recommendQuote } from "@/domain/commercial";
 
 export const dateOnly = (value: Date) => value.toISOString().slice(0, 10);
@@ -35,6 +36,12 @@ export function supplierDto(value: DbSupplier): Supplier {
     id: value.id,
     name: value.name,
     email: value.email,
+    contactName: value.contactName,
+    extraEmails: strings(value.extraEmails),
+    ccEmails: strings(value.ccEmails),
+    erpId: value.erpId,
+    erpSyncedAt: value.erpSyncedAt?.toISOString() ?? null,
+    holdReason: value.holdReason,
     commodityCodes: strings(value.commodityCodes),
     eligibility: value.eligibility,
     packagingCompany: value.packagingCompany,
@@ -164,7 +171,10 @@ export function itemDto(
   level?: number,
   /** The date validity is judged on: today, or a proposal's pricing date in its audit snapshot. */
   asOf = new Date(),
+  roles = lineRoles(items),
 ): BomItem {
+  const { role, includedIn } = roles.get(value.id)!;
+  const quoted = role === "QUOTED";
   const base = {
     id: value.id,
     partNumber: value.partNumber,
@@ -174,6 +184,9 @@ export function itemDto(
     manufacturerPartNumber: value.manufacturerPartNumber,
     commodityCode: value.commodityCode,
     sourceType: value.sourceType,
+    buyComponents: value.buyComponents,
+    role,
+    includedIn: includedIn && (items.find((item) => item.id === includedIn)?.partNumber ?? null),
     parentId: value.parentId,
     level: level ?? hierarchyLevel(value.id, items),
     quantity: value.quantity.toString(),
@@ -200,11 +213,10 @@ export function itemDto(
   const cost = valid ? quoteCost(selected, base.quantity) : null;
   return {
     ...base,
-    coverage: value.sourceType === "MAKE" ? "MAKE" : cost ? selected!.kind : "UNPRICED",
-    selectedCost: value.sourceType === "BUY" ? cost?.total || null : null,
-    recommendedQuoteId:
-      value.sourceType === "BUY"
-        ? recommendQuote(quotes, base, base.quantity, suppliers, asOf)?.id || null
-        : null,
+    coverage: role !== "QUOTED" ? role : cost ? selected!.kind : "UNPRICED",
+    selectedCost: quoted ? cost?.total || null : null,
+    recommendedQuoteId: quoted
+      ? recommendQuote(quotes, base, base.quantity, suppliers, asOf)?.id || null
+      : null,
   };
 }

@@ -62,7 +62,7 @@ const PATCHES = {
     [/\/\*\* Six labels don't fit[^\n]*\n[^\n]*\n/, ""],
     [
       "${name} · B&P Proposal Tracker` : 'B&P Proposal Tracker'",
-      "${name} · Proposal Workbench` : 'Proposal Workbench'",
+      "${name} · B&P Workbench` : 'B&P Workbench'",
     ],
     [`setLocalUser, store, useData, useLocalUser, useStore`, `store, useData, useStore`],
     [`IconPlus, IconSearch, IconUndo, IconX`, `IconSearch, IconX`],
@@ -75,6 +75,8 @@ const PATCHES = {
   ],
   // The individual overview starts with the person signed in.
   "pages/Overview.tsx": [
+    // The workbench header already shows today's date.
+    [/\n        <div className="page-meta">\n          \{new Date\(today[\s\S]*?<\/div>/, ""],
     [`useData, useLocalUser, useRows, useToday`, `useData, useRows, useToday`],
     [
       `  const localUser = useLocalUser();\n  const me = L.activeEmployees.find((e) => e.displayName === localUser)?.id;`,
@@ -200,7 +202,7 @@ const PATCHES = {
     [/, logoUrl: `[^`]*brand\/([^`]*)`/, (_, file) => `, logoUrl: "/brand/${file}"`],
   ],
   "ui/pdfExport.ts": [
-    ["`B&P Proposal Tracker  |  ${title}`", "`Proposal Workbench  |  ${title}`"],
+    ["`B&P Proposal Tracker  |  ${title}`", "`B&P Workbench  |  ${title}`"],
     [
       /doc\.text\('DEMONSTRATION ONLY[^']*'/,
       `doc.text('Internal use only. Review before sharing.'`,

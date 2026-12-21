@@ -8,7 +8,7 @@ const requireUser = vi.hoisted(() => vi.fn());
 vi.mock("@/server/auth", () => ({ requireUser }));
 
 const fetchSource = vi.fn<typeof fetch>();
-const keys = ["PARTS_SOURCE", "BOM_SOURCE", "PO_HISTORY_SOURCE"];
+const keys = ["PARTS_SOURCE", "BOM_SOURCE", "PO_HISTORY_SOURCE", "SUPPLIERS_SOURCE"];
 const endpoint = "https://example.test/lookup";
 const token = "synthetic-test-token";
 const params = (query: string) => new URLSearchParams(query);
@@ -55,6 +55,7 @@ describe("data source settings and routes", () => {
       { id: "parts", label: "Parts list", mode: "demo" },
       { id: "bom", label: "ERP BOMs", mode: "demo" },
       { id: "poHistory", label: "PO history", mode: "demo" },
+      { id: "suppliers", label: "ERP suppliers", mode: "demo" },
     ]);
     vi.stubEnv("PARTS_SOURCE_LABEL", "  Catalog  ");
     vi.stubEnv("BOM_SOURCE_LABEL", "    ");
@@ -67,6 +68,7 @@ describe("data source settings and routes", () => {
         { id: "parts", label: "Catalog", mode: "connected" },
         { id: "bom", label: "ERP BOMs", mode: "off" },
         { id: "poHistory", label: "x".repeat(60), mode: "demo" },
+        { id: "suppliers", label: "ERP suppliers", mode: "demo" },
       ],
     });
     expect(fetchSource).not.toHaveBeenCalled();
@@ -141,7 +143,10 @@ describe("demo lookups", () => {
     ]);
     expect((await searchParts(params("q=DeMo-"))).parts).toHaveLength(12);
     expect((await searchParts(params("q=demo&limit=99"))).parts).toHaveLength(25);
-    expect((await searchParts(params("q=HOUSING"))).parts).toContainEqual(part);
+    expect((await searchParts(params("q=HOUSING"))).parts).toContainEqual({
+      ...part,
+      makeBuy: "MAKE",
+    });
   });
 
   it.each(["A4100", "A4200", "A4300", "B8100", "R5000"])(
@@ -181,11 +186,9 @@ describe("connected sources", () => {
     for (const key of keys) vi.stubEnv(key, endpoint);
   });
 
-  it("skips short queries and sends only trimmed search fields and a private bearer header", async () => {
+  it("sends only trimmed search fields and a private bearer header", async () => {
     vi.stubEnv("PARTS_SOURCE_TOKEN", token);
     const timeout = vi.spyOn(AbortSignal, "timeout");
-    expect((await searchParts(params("q=+a+"))).parts).toEqual([]);
-    expect(fetchSource).not.toHaveBeenCalled();
     fetchSource.mockResolvedValueOnce(
       Response.json([{ ...part, description: " Sensor housing assembly " }, part]),
     );

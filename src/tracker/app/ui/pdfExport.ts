@@ -111,7 +111,7 @@ export async function exportAnalyticsPdf({ root, title, subtitle, filename, logo
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(15);
       doc.setTextColor(21, 23, 27);
-      doc.text(`Proposal Workbench  |  ${title}`, tx, MARGIN + 11);
+      doc.text(`B&P Workbench  |  ${title}`, tx, MARGIN + 11);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(9);
       doc.setTextColor(93, 102, 114);

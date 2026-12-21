@@ -21,7 +21,7 @@ export function TrackerWorkspace({
   onSignedOut,
 }: WorkbenchContext & {
   /** Opens this proposal's card once the tracker is ready. A new object opens it again. */
-  card: { id: string } | null;
+  card: { id: string; task?: boolean } | null;
   onChanged: () => void;
   onSignedOut: () => void;
 }) {
@@ -61,7 +61,8 @@ export function TrackerWorkspace({
   }, [userId, onChanged, onSignedOut, attempt]);
 
   useEffect(() => {
-    if (tracker && card) void tracker.showProposal(card.id);
+    if (tracker && card)
+      void (card.task ? tracker.showTask(card.id) : tracker.showProposal(card.id));
   }, [tracker, card]);
 
   if (tracker)

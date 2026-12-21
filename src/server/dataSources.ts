@@ -1,19 +1,22 @@
 import { z } from "zod";
 import type {
   BomResponse,
+  LastPosResponse,
+  SourceSupplier,
   DataSourceId,
   DataSourcesResponse,
   DataSourceStatus,
   PartsResponse,
   PoHistoryResponse,
 } from "@/shared/dataSources";
-import { demoBom, demoParts, demoPoHistory } from "./demoCatalog";
+import { demoBom, demoParts, demoPoHistory, demoSuppliers } from "./demoCatalog";
 import { AppError } from "./errors";
 
 const settings = {
   parts: { key: "PARTS_SOURCE", label: "Parts list" },
   bom: { key: "BOM_SOURCE", label: "ERP BOMs" },
   poHistory: { key: "PO_HISTORY_SOURCE", label: "PO history" },
+  suppliers: { key: "SUPPLIERS_SOURCE", label: "ERP suppliers" },
 } satisfies Record<DataSourceId, { key: string; label: string }>;
 
 function sourceUrl(value: string, key: string) {
@@ -39,7 +42,7 @@ function configure(id: DataSourceId): { source: DataSourceStatus; url?: URL } {
 
 export function dataSources(): DataSourcesResponse {
   return {
-    sources: [configure("parts").source, configure("bom").source, configure("poHistory").source],
+    sources: (Object.keys(settings) as DataSourceId[]).map((id) => configure(id).source),
   };
 }
 
@@ -52,15 +55,21 @@ const partFields = {
   revision,
   description: text(1000),
 };
-const matches = z.array(z.strictObject(partFields)).max(25);
-const bomLine = z.strictObject({
-  ...partFields,
-  parentPartNumber: partNumber.nullable(),
-  quantityPer: decimal,
-  makeBuy: z.enum(["MAKE", "BUY"]),
+const clauses = z.array(text(100).min(1)).max(100);
+const partDetails = {
+  makeBuy: z.enum(["MAKE", "BUY"]).optional(),
   commodityCode: text(100).optional(),
   manufacturer: text(200).optional(),
   manufacturerPartNumber: text(200).optional(),
+  qualityClauses: clauses.optional(),
+};
+const matches = z.array(z.strictObject({ ...partFields, ...partDetails })).max(25);
+const bomLine = z.strictObject({
+  ...partFields,
+  ...partDetails,
+  parentPartNumber: partNumber.nullable(),
+  quantityPer: decimal,
+  makeBuy: z.enum(["MAKE", "BUY"]),
 });
 const structure = z
   .strictObject({
@@ -76,24 +85,36 @@ const structure = z
     );
   })
   .nullable();
-const prices = z
+const poFields = z.strictObject({
+  poNumber: text(120).min(1),
+  poLine: text(40).min(1),
+  poDate: text(10).pipe(z.iso.date()),
+  supplier: text(200).min(1),
+  quantity: decimal,
+  unitPrice: decimal,
+  currency: text(3).regex(/^[A-Za-z]{3}$/),
+  quoteFileUrl: text(2048)
+    .regex(/^https:\/\/[^/\\\s]/i)
+    .pipe(z.url({ protocol: /^https$/ }))
+    .nullable(),
+  quoteReference: text(500),
+});
+const prices = z.array(poFields).max(50);
+const partPos = z.array(poFields.extend({ partNumber })).max(1000);
+const suppliers = z
   .array(
     z.strictObject({
-      poNumber: text(120).min(1),
-      poLine: text(40).min(1),
-      poDate: text(10).pipe(z.iso.date()),
-      supplier: text(200).min(1),
-      quantity: decimal,
-      unitPrice: decimal,
-      currency: text(3).regex(/^[A-Za-z]{3}$/),
-      quoteFileUrl: text(2048)
-        .regex(/^https:\/\/[^/\\\s]/i)
-        .pipe(z.url({ protocol: /^https$/ }))
-        .nullable(),
-      quoteReference: text(500),
+      supplierId: text(100).min(1),
+      name: text(200).min(1),
+      businessSize: z.enum(["SMALL", "OTHER_THAN_SMALL", "UNKNOWN"]),
+      socioeconomic: z.array(text(40)).max(20),
+      status: z.enum(["OK", "HOLD"]),
+      holdReason: text(500).default(""),
+      commodityCodes: z.array(text(100).min(1)).max(100).optional(),
+      email: z.email().max(254).optional(),
     }),
   )
-  .max(50);
+  .max(5000);
 
 async function readSource<T>(
   source: DataSourceStatus,
@@ -142,7 +163,7 @@ const bomQuery = z.object({ part: partNumber, revision: revision.optional() });
 export async function searchParts(params: URLSearchParams): Promise<PartsResponse> {
   const { q, limit } = partsQuery.parse(Object.fromEntries(params));
   const { source, url } = configure("parts");
-  if (source.mode === "off" || q.length < 2) return { source, parts: [] };
+  if (source.mode === "off") return { source, parts: [] };
   const parts = url
     ? (await readSource(source, url, { q, limit: String(limit) }, matches)).slice(0, limit)
     : demoParts(q, limit);
@@ -171,4 +192,36 @@ export async function poHistory(params: URLSearchParams): Promise<PoHistoryRespo
   if (source.mode === "off") return { source, prices: [] };
   const rows = url ? await readSource(source, url, { part }, prices) : demoPoHistory(part);
   return { source, prices: rows.sort((a, b) => b.poDate.localeCompare(a.poDate)) };
+}
+
+/** The latest POs for up to 100 parts at once: who to ask, the last PO and make/buy advice. */
+export async function lastPos(params: URLSearchParams): Promise<LastPosResponse> {
+  const parts = [
+    ...new Set(
+      (params.get("parts") ?? "")
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean),
+    ),
+  ].map((part) => partNumber.parse(part));
+  if (parts.length > 100) throw new AppError("Ask for at most 100 parts at a time.");
+  const { source, url } = configure("poHistory");
+  if (source.mode === "off" || !parts.length) return { source, pos: [] };
+  const rows = url
+    ? await readSource(source, url, { parts: parts.join(",") }, partPos)
+    : parts.flatMap((part) => demoPoHistory(part).map((po) => ({ ...po, partNumber: part })));
+  return { source, pos: rows.sort((a, b) => b.poDate.localeCompare(a.poDate)) };
+}
+
+/** Every supplier's size, status and hold, as the ERP has them. */
+export async function erpSuppliers(): Promise<{
+  source: DataSourceStatus;
+  suppliers: SourceSupplier[];
+}> {
+  const { source, url } = configure("suppliers");
+  if (source.mode === "off") return { source, suppliers: [] };
+  return {
+    source,
+    suppliers: url ? await readSource(source, url, {}, suppliers) : demoSuppliers(),
+  };
 }
