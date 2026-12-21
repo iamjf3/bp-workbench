@@ -3741,75 +3741,30 @@ input[type="number"]::-webkit-outer-spin-button {
   }
 }
 
-/* Compare sources: a row per cost, a column per price. Fewer columns, larger type. */
-.compare-table {
-  --size: 15px;
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--size);
-  font-variant-numeric: tabular-nums;
+/* Compare sources: larger text than the rest of the app, larger still with fewer prices. */
+.comparison-grid {
+  --fs-sm: 16px;
+  --total: 38px;
+  font-size: 17px;
 }
-.compare-table.columns-1 {
-  --size: 19px;
+.comparison-grid.cards-2 {
+  --fs-sm: 17px;
+  --total: 42px;
+  font-size: 18px;
 }
-.compare-table.columns-2 {
-  --size: 17px;
+.comparison-grid.cards-1 {
+  --fs-sm: 18px;
+  --total: 46px;
+  font-size: 19px;
 }
-.compare-table :is(th, td) {
-  padding: 0.62em 0.9em;
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  vertical-align: top;
+.comparison-card h3 {
+  font-size: 1.35em;
 }
-.compare-table tbody th {
-  width: 1%;
-  min-width: 150px;
-  color: var(--muted);
-  font-size: 0.88em;
-  font-weight: 550;
+.comparison-card .comparison-price > strong {
+  font-size: var(--total);
 }
-.compare-table :is(td, thead th) {
-  min-width: 170px;
-  border-left: 1px solid var(--line);
-}
-.compare-table :is(thead, .compare-actions) td:first-child {
-  min-width: 0;
-  border-left: 0;
-}
-.compare-table thead :is(th, td) {
-  border-bottom: 2px solid var(--line-strong);
-}
-.compare-table thead strong {
-  display: block;
-  font: 650 1.2em/1.2 var(--font-display);
-}
-.compare-table thead small {
-  display: block;
-  margin-top: 4px;
-  color: var(--muted);
+.comparison-card :is(.button, .source-warning, .requirement-chip) {
   font-size: var(--fs-sm);
-  font-weight: 400;
-}
-.compare-table .comparison-labels {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-.compare-table .is-selected {
-  background: var(--teal-soft);
-}
-.compare-table .compare-total :is(th, td) {
-  border-top: 2px solid var(--line-strong);
-  border-bottom: 2px solid var(--line-strong);
-  color: var(--ink);
-}
-.compare-table .compare-total strong {
-  font: 650 1.5em/1.1 var(--font-display);
-  color: var(--teal);
-}
-.compare-table .compare-actions :is(th, td) {
-  border-bottom: 0;
 }
 
 /* Requesting quotes. */

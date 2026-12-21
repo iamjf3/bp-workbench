@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { AgreementOption, Quote, Workspace } from "@/shared/contracts";
 import type { Act } from "./workbench";
-import { kindLabel } from "./ui";
+import { formatDate, kindLabel, money } from "./ui";
 
 export type DialogState = {
   type:
@@ -106,5 +106,120 @@ export function SavedAt({ value, text }: { value: string; text: string }) {
     </a>
   ) : (
     <span className="evidence-reference">{value}</span>
+  );
+}
+
+/** Everything recorded with a price: terms, prices per quantity, charges and quality requirements. */
+export function QuoteFacts({ quote, agreement }: { quote: Quote; agreement?: AgreementOption }) {
+  return (
+    <>
+      <dl className="quote-facts">
+        <div>
+          <dt>Revision</dt>
+          <dd>{quote.revision || "N/A"}</dd>
+        </div>
+        <div>
+          <dt>Minimum order</dt>
+          <dd>{quote.moq || "N/A"} units</dd>
+        </div>
+        <div>
+          <dt>Lead time</dt>
+          <dd>{quote.leadTimeDays} days</dd>
+        </div>
+        <div>
+          <dt>Currency</dt>
+          <dd>{quote.currency}</dd>
+        </div>
+        <div>
+          <dt>Valid through</dt>
+          <dd>
+            {quote.kind === "HISTORICAL"
+              ? "N/A — historical basis"
+              : formatDate(quote.validThrough)}
+          </dd>
+        </div>
+        <div>
+          <dt>Recorded</dt>
+          <dd>{formatDate(quote.receivedAt)}</dd>
+        </div>
+      </dl>
+      <div className="quote-subsection">
+        <strong>Price per quantity</strong>
+        {quote.packQuantity ? (
+          <div className="fact-row">
+            <span>Pack of {quote.packQuantity}</span>
+            <strong>
+              {quote.packCost ? money(quote.packCost, quote.currency, 6) : "Range price"}
+            </strong>
+          </div>
+        ) : null}
+        {quote.tiers.length ? (
+          quote.tiers.map((tier, index) => (
+            <div className="fact-row" key={index}>
+              <span>
+                {tier.min}–{tier.max || "∞"} units
+              </span>
+              <strong>{money(tier.unitPrice, quote.currency, 6)}</strong>
+            </div>
+          ))
+        ) : (
+          <p>N/A</p>
+        )}
+      </div>
+      {quote.kind === "LTA" ? (
+        <div className="quote-subsection">
+          <strong>Charges and quality requirements</strong>
+          <p>
+            They&apos;re in the agreement:{" "}
+            <SavedAt
+              value={agreement?.fileRef || quote.evidenceReference}
+              text="Open the agreement"
+            />
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="quote-subsection">
+            <strong>Additional charges</strong>
+            {Number(quote.tariffEach ?? 0) ? (
+              <div className="fact-row">
+                <span>Tariff per unit</span>
+                <strong>{money(quote.tariffEach ?? "0", quote.currency, 6)}</strong>
+              </div>
+            ) : null}
+            {CHARGE_FIELDS.filter(
+              ([name]) =>
+                ["nre", "tooling", "packaging", "freight", "otherCharges"].includes(name) ||
+                Number(quote[name] ?? 0),
+            ).map(([name, title]) => (
+              <div key={name} className="fact-row">
+                <span>{title}</span>
+                <strong>{quote[name] ? money(quote[name] ?? "0", quote.currency) : "N/A"}</strong>
+              </div>
+            ))}
+          </div>
+          <div className="quote-subsection">
+            <strong>Quality requirements</strong>
+            <div className="chips">
+              {quote.qualityClauses.length ? (
+                quote.qualityClauses.map((clause) => (
+                  <span className="requirement-chip" key={clause}>
+                    {clause}
+                  </span>
+                ))
+              ) : (
+                <span className="muted">N/A — none captured</span>
+              )}
+            </div>
+          </div>
+          <div className="quote-subsection">
+            <strong>Saved at</strong>
+            <p>
+              <SavedAt value={quote.evidenceReference} text="Open the quote" />
+            </p>
+          </div>
+        </>
+      )}
+    </>
   );
 }

@@ -2,30 +2,34 @@
 
 import { useState } from "react";
 import { SOURCING_BASES, type Quote, type SourcingBasis } from "@/shared/contracts";
-import { compatibleQuote, quoteBreakdown, undatedPrice } from "@/domain/commercial";
+import { compatibleQuote, quoteCost, undatedPrice } from "@/domain/commercial";
 import { isQuoted } from "@/domain/procurement";
 import { rfqText } from "@/domain/rfqEmail";
 import { recommendSuppliers } from "@/domain/sourcing";
 import { longLeadRule } from "@/shared/sourcingRules";
-import { CHARGE_FIELDS, isoDay, quoteLabel, SavedAt, useSave, type Props } from "./dialog-parts";
+import { isoDay, QuoteFacts, quoteLabel, SavedAt, useSave, type Props } from "./dialog-parts";
 import { PoHistoryPanel, useLastPos } from "./data-sources";
 import { SlideGroup, Switch } from "./motion";
 import { draftRfqEmails, lastPoNumbers, openInOutlook, type Draft } from "./rfq-emails";
 import { Badge, Dialog, EmptyState, Field, FormShell, Icon, formatDate, money } from "./ui";
 
-/** Side by side: one column per price, one row per cost, so each amount lines up. */
+/** The analyst cleared "How it was priced", so it stays blank instead of coming from the price. */
+const LEFT_BLANK = "BLANK";
+
+/** One card per price, with the note and how it was priced above them. */
 export function CompareDialog({ data, dialog, act, onClose }: Props) {
   const bom = data.boms.find((row) => row.id === dialog.bomId);
   const item = bom?.items.find((row) => row.id === dialog.itemId);
   const [filter, setFilter] = useState("current");
   const [reason, setReason] = useState(item?.selectionReason ?? "");
-  const [basis, setBasis] = useState<SourcingBasis | "">(item?.sourcingBasis ?? "");
+  const savedBasis = item?.sourcingBasis || (item?.selectedQuoteId ? LEFT_BLANK : "");
+  const [basis, setBasis] = useState<SourcingBasis | typeof LEFT_BLANK | "">(savedBasis);
   const [exceptions, setExceptions] = useState(item?.exceptionsNote ?? "");
   const { busy, error, save } = useSave(act, onClose);
   if (!bom || !item) return null;
   const was = {
     reason: item.selectionReason.trim(),
-    basis: item.sourcingBasis ?? "",
+    basis: savedBasis,
     exceptions: (item.exceptionsNote ?? "").trim(),
   };
   const edited =
@@ -62,9 +66,9 @@ export function CompareDialog({ data, dialog, act, onClose }: Props) {
             ? "COMPETITIVE"
             : "SINGLE_SOURCE";
   const canEdit = data.user.role === "MANAGER" || bom.assigneeId === data.user.id;
-  const columns = quotes.map((quote) => {
+  const cards = quotes.map((quote) => {
     const supplier = data.suppliers.find((row) => row.id === quote.supplierId);
-    const cost = quoteBreakdown(quote, item.quantity);
+    const cost = quoteCost(quote, item.quantity);
     const problem =
       supplier?.eligibility !== "ELIGIBLE"
         ? supplier?.eligibility === "ON_HOLD"
@@ -88,39 +92,17 @@ export function CompareDialog({ data, dialog, act, onClose }: Props) {
       agreement: data.agreements.find((row) => row.id === quote.agreementId),
     };
   });
-  type Column = (typeof columns)[number];
-  const row = (title: string, cell: (column: Column) => React.ReactNode, className = "") => (
-    <tr className={className} key={title}>
-      <th scope="row">{title}</th>
-      {columns.map((column) => (
-        <td key={column.quote.id} className={column.selected ? "is-selected" : undefined}>
-          {cell(column)}
-        </td>
-      ))}
-    </tr>
-  );
-  // Only the charges somebody actually quoted get a row.
-  const amount = (title: string, of: (column: Column) => string | undefined) =>
-    columns.some((column) => Number(of(column) ?? 0))
-      ? row(title, (column) => {
-          const value = of(column);
-          return Number(value ?? 0) ? (
-            money(value!, column.quote.currency)
-          ) : (
-            <span className="muted">—</span>
-          );
-        })
-      : null;
-  const choose = ({ quote, selected }: Column) => {
+  const choose = ({ quote, selected }: (typeof cards)[number]) => {
     // Notes written for the current source don't carry over to a different one, unless edited.
     const forThis = (now: string, before: string) =>
       !selected && item.selectedQuoteId && now.trim() === before ? "" : now.trim();
+    const priced = basis === LEFT_BLANK ? "" : forThis(basis, was.basis) || basisFrom(quote);
     void save("selectSource", {
       bomItemId: item.id,
       quoteId: quote.id,
       expectedVersion: bom.version,
       reason: forThis(reason, was.reason),
-      sourcingBasis: (forThis(basis, was.basis) || basisFrom(quote)) as SourcingBasis,
+      sourcingBasis: priced as SourcingBasis | "",
       analysisMethod: quote.kind === "LTA" ? "LTA_PRICE" : "",
       exceptionsNote: forThis(exceptions, was.exceptions),
     });
@@ -156,141 +138,18 @@ export function CompareDialog({ data, dialog, act, onClose }: Props) {
         {filter === "history" ? (
           <PoHistoryPanel item={item} bom={bom} data={data} act={act} canEdit={canEdit} />
         ) : null}
-        {unpricedAgreements.map((agreement) => (
-          <div className="notice info" key={agreement.id}>
-            {agreement.supplier} has {agreement.lta ? "an LTA" : "a price agreement"} for this part,
-            but its price isn&apos;t recorded.{" "}
-            <SavedAt value={agreement.fileRef} text="Open the agreement" />
-          </div>
-        ))}
-        {columns.length ? (
-          <div className="table-scroll">
-            <table
-              className={`compare-table columns-${Math.min(columns.length, 4)}`}
-              aria-label={`Prices for ${item.partNumber}`}
-            >
-              <thead>
-                <tr>
-                  <td />
-                  {columns.map(({ quote, supplier, selected, agreement }) => (
-                    <th scope="col" key={quote.id} className={selected ? "is-selected" : undefined}>
-                      <span className="comparison-labels">
-                        <Badge tone={undatedPrice(quote.kind) ? "amber" : "teal"}>
-                          {quoteLabel(quote, data.agreements)}
-                        </Badge>
-                        {item.recommendedQuoteId === quote.id ? (
-                          <Badge tone="blue">Recommended</Badge>
-                        ) : null}
-                      </span>
-                      <strong>{supplier?.name || "Unknown supplier"}</strong>
-                      <small>
-                        {agreement ? (
-                          <SavedAt value={agreement.fileRef} text="Open the agreement" />
-                        ) : (
-                          quote.quoteNumber
-                        )}
-                      </small>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {row("Unit price", ({ cost, quote }) =>
-                  cost ? money(cost.unitPrice, quote.currency, 6) : "No price for this quantity",
-                )}
-                {row(`Parts (${item.quantity} units)`, ({ cost, quote }) =>
-                  cost ? money(cost.extendedPrice, quote.currency) : "—",
-                )}
-                {amount("Extra units (MOQ or pack)", ({ cost }) => cost?.excess)}
-                {amount("Tariff", ({ cost }) => cost?.tariffExtended)}
-                {CHARGE_FIELDS.map(([name, title]) =>
-                  amount(title, ({ cost }) => cost?.charges[name]),
-                )}
-                {row(
-                  "Total",
-                  ({ cost, quote }) =>
-                    cost ? <strong>{money(cost.total, quote.currency)}</strong> : "N/A",
-                  "compare-total",
-                )}
-                {row("Units bought", ({ cost, quote }) =>
-                  cost ? `${cost.purchasedQuantity} (MOQ ${quote.moq})` : `MOQ ${quote.moq}`,
-                )}
-                {row("Lead time", ({ quote }) => `${quote.leadTimeDays} days`)}
-                {row("Valid through", ({ quote }) =>
-                  quote.kind === "HISTORICAL"
-                    ? `PO dated ${formatDate(quote.validThrough)}`
-                    : quote.kind === "ESTIMATE"
-                      ? "—"
-                      : formatDate(quote.validThrough),
-                )}
-                {columns.some(({ quote }) => quote.kind !== "LTA" && quote.qualityClauses.length)
-                  ? row("Quality clauses", ({ quote }) =>
-                      quote.kind === "LTA"
-                        ? "In the agreement"
-                        : quote.qualityClauses.join(", ") || "None",
-                    )
-                  : null}
-                {columns.some(({ quote }) => quote.kind !== "LTA")
-                  ? row("Saved at", ({ quote }) =>
-                      quote.kind === "LTA" ? (
-                        "—"
-                      ) : (
-                        <SavedAt value={quote.evidenceReference} text="Open the quote" />
-                      ),
-                    )
-                  : null}
-                <tr className="compare-actions">
-                  <td />
-                  {columns.map((column) => (
-                    <td
-                      key={column.quote.id}
-                      className={column.selected ? "is-selected" : undefined}
-                    >
-                      <button
-                        className={`button ${column.selected ? "secondary" : "teal"} full`}
-                        type="button"
-                        aria-label={
-                          column.selected
-                            ? undefined
-                            : `Select ${column.supplier?.name}, ${column.quote.quoteNumber}`
-                        }
-                        disabled={
-                          busy ||
-                          !canEdit ||
-                          Boolean(column.problem) ||
-                          (column.selected && !edited)
-                        }
-                        onClick={() => choose(column)}
-                      >
-                        {column.selected
-                          ? edited
-                            ? "Save notes"
-                            : "Selected"
-                          : column.quote.kind === "HISTORICAL"
-                            ? "Use this PO price"
-                            : column.quote.kind === "ESTIMATE"
-                              ? "Use this estimate"
-                              : "Select this source"}
-                      </button>
-                      {column.problem ? (
-                        <small className="source-warning">{column.problem}</small>
-                      ) : null}
-                    </td>
-                  ))}
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        ) : filter === "history" ? null : (
-          <EmptyState title="No quotes for this part yet" icon="quote" />
-        )}
-        <div className="form-grid three-col analysis-grid">
-          <Field label="How it was priced" optional>
+        <div className="form-grid analysis-grid">
+          <Field
+            label="How it was priced"
+            optional
+            hint="Comes from the price you pick, unless you choose one or leave it blank."
+          >
             <select
               value={basis}
-              onChange={(event) => setBasis(event.target.value as SourcingBasis | "")}
+              onChange={(event) => setBasis(event.target.value as typeof basis)}
             >
               <option value="">From the price picked</option>
+              <option value={LEFT_BLANK}>Leave blank</option>
               {Object.entries(SOURCING_BASES).map(([value, text]) => (
                 <option key={value} value={value}>
                   {text}
@@ -298,23 +157,95 @@ export function CompareDialog({ data, dialog, act, onClose }: Props) {
               ))}
             </select>
           </Field>
-          <Field label="Note" optional>
+          <Field label="Note" optional hint="For example: lowest of 3 quotes.">
             <input
               maxLength={2000}
               value={reason}
-              placeholder="For example: lowest of 3 quotes"
               onChange={(event) => setReason(event.target.value)}
             />
           </Field>
-          <Field label="Supplier exceptions" optional>
-            <input
-              maxLength={2000}
-              value={exceptions}
-              placeholder="Anything the supplier excluded"
-              onChange={(event) => setExceptions(event.target.value)}
-            />
-          </Field>
+          <div className="full-span">
+            <Field
+              label="Supplier exceptions"
+              optional
+              hint="Anything the supplier excluded or changed. It goes in the BOM download."
+            >
+              <input
+                maxLength={2000}
+                value={exceptions}
+                onChange={(event) => setExceptions(event.target.value)}
+              />
+            </Field>
+          </div>
         </div>
+        <div className="notice info">Currencies are never converted.</div>
+        {unpricedAgreements.map((agreement) => (
+          <div className="notice info" key={agreement.id}>
+            {agreement.supplier} has {agreement.lta ? "an LTA" : "a price agreement"} for this part,
+            but its price isn&apos;t recorded.{" "}
+            <SavedAt value={agreement.fileRef} text="Open the agreement" />
+          </div>
+        ))}
+        {cards.length ? (
+          <div className={`comparison-grid cards-${Math.min(cards.length, 3)}`}>
+            {cards.map((card) => {
+              const { quote, supplier, cost, problem, selected, agreement } = card;
+              return (
+                <article
+                  className={`comparison-card${selected ? " is-selected" : ""}`}
+                  key={quote.id}
+                >
+                  <header>
+                    <div className="comparison-labels">
+                      <Badge tone={undatedPrice(quote.kind) ? "amber" : "teal"}>
+                        {quoteLabel(quote, data.agreements)}
+                      </Badge>
+                      {item.recommendedQuoteId === quote.id ? (
+                        <Badge tone="blue">Recommended</Badge>
+                      ) : null}
+                    </div>
+                    <h3>{supplier?.name || "Unknown supplier"}</h3>
+                    <p>{quote.quoteNumber}</p>
+                  </header>
+                  <div className="comparison-price">
+                    <small>Total for {item.quantity} required units</small>
+                    <strong>{cost ? money(cost.total, cost.currency) : "N/A"}</strong>
+                    <span>
+                      {cost
+                        ? `${cost.purchasedQuantity} units after MOQ · ${money(cost.unitPrice, cost.currency, 6)} / unit`
+                        : "No applicable price range"}
+                    </span>
+                  </div>
+                  <div className="comparison-action">
+                    <button
+                      className={`button ${selected ? "secondary" : "teal"} full`}
+                      type="button"
+                      aria-label={
+                        selected ? undefined : `Select ${supplier?.name}, ${quote.quoteNumber}`
+                      }
+                      disabled={busy || !canEdit || Boolean(problem) || (selected && !edited)}
+                      onClick={() => choose(card)}
+                    >
+                      {selected
+                        ? edited
+                          ? "Save changes"
+                          : "Selected source"
+                        : quote.kind === "HISTORICAL"
+                          ? "Use this PO price"
+                          : quote.kind === "ESTIMATE"
+                            ? "Use this estimate"
+                            : "Select this source"}
+                    </button>
+                    {problem ? <small className="source-warning">{problem}</small> : null}
+                  </div>
+                  <QuoteFacts quote={quote} agreement={agreement} />
+                </article>
+              );
+            })}
+          </div>
+        ) : filter === "history" ? null : (
+          <EmptyState title="No quotes for this part yet" icon="quote" />
+        )}
         {!canEdit ? (
           <div className="notice warning">
             Only the BOM&apos;s owner or a manager can select a source.

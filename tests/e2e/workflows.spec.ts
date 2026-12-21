@@ -261,6 +261,29 @@ test("real users can intake, structure, source, export and independently complet
     .click();
   await saved(page);
   await expect(page.getByRole("row").filter({ hasText: buyPart })).toContainText("$107.50");
+  // How it was priced came from the price. It can be cleared, and stays cleared.
+  const line = () => db.bomItem.findFirstOrThrow({ where: { partNumber: buyPart } });
+  expect((await line()).sourcingBasis).toBe("SINGLE_SOURCE");
+  for (const cleared of [false, true]) {
+    await page
+      .getByRole("row")
+      .filter({ hasText: buyPart })
+      .getByRole("button", { name: "View sources" })
+      .click();
+    dialog = page.getByRole("dialog");
+    const priced = dialog.getByLabel("How it was priced", { exact: true });
+    await expect(priced.locator("option:checked")).toHaveText(
+      cleared ? "Leave blank" : "One supplier quoted",
+    );
+    if (cleared) {
+      await dialog.getByRole("button", { name: "Close", exact: true }).last().click();
+    } else {
+      await priced.selectOption({ label: "Leave blank" });
+      await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
+      await saved(page);
+      expect((await line()).sourcingBasis).toBe("");
+    }
+  }
   await page.getByRole("button", { name: "Request review", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Independent review requested");
   await page.screenshot({ path: "test-results/analyst-workspace.png", fullPage: true });

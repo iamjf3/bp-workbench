@@ -230,5 +230,6 @@ Review [the security policy](../SECURITY.md), [operations](OPERATIONS.md) and
   summary of each.
 - A BOM uses its proposal's number and has a configuration name. It can be copied as a revision.
   A Buy part can hold parts: buy it whole or buy its parts, with advice from PO history.
-- Compare sources lists each cost on its own row, and any eligible source can be selected.
+- Compare sources has larger text, and any eligible source can be selected. How a line was priced can
+  be left blank.
 - Inbox messages about action items open the action item.
